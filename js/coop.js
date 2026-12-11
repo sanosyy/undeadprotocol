@@ -3,19 +3,14 @@
 (function () {
   const T = window.THREE;
   const $ = id => document.getElementById(id);
-  const phases = ['intermission', 'playing', 'paused', 'over'];
-  const weapons = new Set(['m1911', 'ranger']);
+  const phases = ['intermission', 'playing', 'over'];
   const origin = new T.Vector3(), direction = new T.Vector3();
-  let room = null, avatar = null, openRequest = null;
-  const partner = {
-    pos: new T.Vector3(), health: 100, dead: false, crouch: false, lastHit: -10,
-    damage(amount) {
-      if (partner.dead) return;
-      partner.health = Math.max(0, partner.health - amount);
-      partner.dead = partner.health === 0;
-      partner.lastHit = UP.Game.time;
-    },
-  };
+  const pingRay = new T.Raycaster();
+  let marker = null, pingUntil = 0;
+  let room = null, avatar = null, openRequest = null, partner = null;
+  const isHost = () => !!room?.active && room.role === 'host';
+  const freshPose = current => current?.pose && performance.now() - current.lastPose < 2600;
+  const otherPlayer = () => room?.active && freshPose(room) ? isHost() ? partner : room.remote : null;
 
   function url(act, code, key) {
     const params = new URLSearchParams({ act });
@@ -39,10 +34,14 @@
     openRequest = null;
     const previous = room;
     room = null;
+    partner = null;
     previous?.transport.close();
     if (avatar) avatar.visible = false;
+    if (marker) marker.visible = false;
     $('coop-lobby').hidden = true;
     $('coop-peer').hidden = true;
+    $('coop-life').hidden = true;
+    if (UP.Player.viewRoot) UP.Player.viewRoot.visible = true;
     $('btn-restart').hidden = false;
     $('btn-again').textContent = 'PLAY AGAIN';
   }
@@ -53,7 +52,8 @@
         UP.Game.gameOver();
         $('go-best').textContent = message;
       } else {
-        UP.HUD.announce(message, 3);
+        if (UP.Player.dead) UP.Game.gameOver();
+        else UP.HUD.announce(message, 3);
       }
     }
     leave();
@@ -113,7 +113,9 @@
       const current = {
         role, code: transport.code, transport, ready: false, active: false,
         pose: null, lastPose: 0, sentAt: -Infinity, frame: null, shots: [],
-        nextShot: 0, hitCount: 0, lastHit: null,
+        nextShot: 0, hitCount: 0, noteCount: 0, use: null, spawnId: 0,
+        pingId: 0, pingSeen: 0, pingAt: -Infinity, ping: null,
+        remote: { pos: new T.Vector3(), yaw: 0, dead: false, bleed: 0, reviveProgress: 0 },
       };
       room = current;
       transport.start({
@@ -133,7 +135,12 @@
           if (role === 'host' && current.active) receiveGuest(current, frame);
           if (role === 'guest' && phases.includes(frame.phase)) {
             current.frame = frame;
-            readPose(current, frame.pose);
+            if (readPose(current, frame.pose)) {
+              const [x, y, z, yaw, , dead, , bleed, reviveProgress] = current.pose;
+              const other = current.remote;
+              other.pos.set(x, y, z);
+              other.yaw = yaw; other.dead = !!dead; other.bleed = bleed; other.reviveProgress = reviveProgress;
+            }
             if (!current.active) lobby(frame.phase === 'over' ? 'The host ended this run.' : 'Host deployed. Join the fight.');
           }
         },
@@ -165,11 +172,15 @@
     $('coop-code').addEventListener('keydown', event => {
       if (event.key === 'Enter') connect('guest');
     });
+    document.addEventListener('keydown', event => {
+      if (event.code === 'KeyG' && !event.repeat && room?.active && room.ready && UP.Game.isRunning() &&
+          !UP.Game.localPaused && !UP.Player.dead) pingTeammate(room);
+    });
     $('coop-start').addEventListener('click', () => {
       if (!room?.ready || room.active || (room.role === 'guest' && !room.frame)) return;
       if (room.role === 'guest' && room.frame.phase === 'over') return;
       room.active = true;
-      partner.health = 100; partner.dead = false; partner.lastHit = UP.Game.time - 10;
+      if (isHost()) partner = UP.CoopPlayer.create();
       $('coop-peer').hidden = false;
       $('btn-restart').hidden = true;
       $('btn-again').textContent = 'PLAY SOLO';
@@ -181,8 +192,42 @@
     });
   }
 
+  function showPing(ping, at) {
+    if (!Array.isArray(ping) || ping.length !== 4 || !ping.every(Number.isFinite)) return;
+    if (Math.hypot(ping[1] - at.x, ping[2] - at.y, ping[3] - at.z) > 52) return;
+    if (!marker) {
+      marker = new T.Mesh(new T.RingGeometry(0.15, 0.235, 4),
+        new T.MeshBasicMaterial({ color: 0x8ff9fa, depthTest: false, depthWrite: false }));
+      marker.renderOrder = 8;
+      UP.Main.scene.add(marker);
+    }
+    marker.position.set(ping[1], ping[2] + 0.26, ping[3]);
+    marker.visible = true;
+    pingUntil = performance.now() + 5600;
+    UP.Audio.ui();
+  }
+
+  function pingTeammate(current) {
+    const now = performance.now(), P = UP.Player;
+    if (now - current.pingAt < 1300) return;
+    current.pingAt = now;
+    P.camera.getWorldDirection(direction);
+    pingRay.set(P.camera.position, direction);
+    pingRay.far = 48;
+    const point = pingRay.intersectObjects(UP.Map.raycastStatics, false)[0]?.point ||
+      direction.clone().multiplyScalar(10).add(P.camera.position);
+    current.ping = [++current.pingId, point.x, point.y, point.z];
+    showPing(current.ping, P.pos);
+  }
+
+  function readPing(current, ping, at) {
+    if (!Array.isArray(ping) || !(ping[0] > current.pingSeen)) return;
+    current.pingSeen = ping[0];
+    showPing(ping, at);
+  }
+
   function readPose(current, pose) {
-    if (!Array.isArray(pose) || pose.length !== 7 || !pose.every(Number.isFinite)) return false;
+    if (!Array.isArray(pose) || pose.length !== 9 || !pose.every(Number.isFinite)) return false;
     const [x, y, z] = pose;
     if (y > 9.5 || y < -3.5 || UP.Map.playableFloorAt(x, z, y + 0.8) === null) return false;
     current.pose = pose;
@@ -191,43 +236,70 @@
   }
 
   function receiveGuest(current, frame) {
-    if (!readPose(current, frame.pose)) return;
-    const [x, y, z, , crouch] = current.pose;
-    partner.pos.set(x, y, z);
-    partner.crouch = !!crouch;
     const G = UP.Game;
-    if ((G.state !== 'playing' && G.state !== 'intermission') || partner.dead || !Array.isArray(frame.shots)) return;
+    if (!G.isRunning() || frame.spawnId !== partner.spawnId || !readPose(current, frame.pose)) return;
+    if (partner.dead) return;
+    const [x, y, z, yaw, crouch] = current.pose;
+    partner.pos.set(x, y, z);
+    partner.yaw = yaw;
+    partner.crouch = !!crouch;
+    readPing(current, frame.ping, partner.pos);
+    partner.held = frame.held === true;
+    if (frame.action === 'supply' || Number.isInteger(frame.action)) partner.action = frame.action;
+    if (Array.isArray(frame.ammo)) {
+      partner.slots.forEach((w, i) => {
+        const ammo = frame.ammo[i];
+        if (Array.isArray(ammo) && ammo.length === 4 && ammo[0] === w.roomWeapon &&
+            ammo[1] === w.roomAmmo && Number.isInteger(ammo[2]) && Number.isInteger(ammo[3])) {
+          w.mag = UP.clamp(ammo[2], 0, w.stats.mag);
+          w.reserve = UP.clamp(ammo[3], 0, w.stats.reserve);
+        }
+      });
+      if (frame.cur === 0 || frame.cur === 1) {
+        if (frame.ammo[frame.cur]?.[0] === partner.slots[frame.cur].roomWeapon &&
+            (!partner.selectedId || frame.ammo.some(ammo => ammo?.[0] === partner.selectedId))) partner.cur = frame.cur;
+      }
+    }
+    if (partner.drinkT > 0 || partner.busy > 0 || !Array.isArray(frame.shots)) return;
     for (const shot of frame.shots.slice(0, 3)) {
-      if (!Array.isArray(shot) || shot.length !== 7 || !weapons.has(shot[0]) ||
-          !shot.slice(1).every(Number.isFinite) || G.time + 0.026 < current.nextShot) continue;
+      if (!Array.isArray(shot) || shot.length !== 7 || !shot.every(Number.isFinite) ||
+          G.time + 0.03 < current.nextShot) continue;
       const [id, ox, oy, oz, dx, dy, dz] = shot;
+      const w = partner.slots.find(item => item.roomWeapon === id);
+      if (!w) continue;
       if (Math.hypot(ox - x, oz - z) > 1 || oy < y + 0.5 || oy > y + 2.15 ||
           UP.Map.segmentBlocked(x, z, ox, oz, y + (partner.crouch ? 1.05 : 1.65), oy)) continue;
       origin.set(ox, oy, oz);
       direction.set(dx, dy, dz);
       if (Math.abs(direction.lengthSq() - 1) > 0.05) continue;
-      current.nextShot = G.time + 60 / UP.Weapons.DEFS[id].rpm;
-      const hit = UP.Player.fireFromPartner(origin, direction, id);
-      if (hit?.zombie) current.lastHit = [++current.hitCount, hit.part === 'head', hit.killed, hit.awarded];
+      current.nextShot = G.time + 60 / (w.stats.rpm * (partner.perks.rapid ? 1.3 : 1));
+      UP.Player.fireFromPartner(origin, direction, w, partner);
     }
   }
 
   function playerPose() {
     const P = UP.Player;
-    return [P.pos.x, P.pos.y, P.pos.z, P.yaw, Number(P.crouch), Number(P.dead), P.health];
+    return [P.pos.x, P.pos.y, P.pos.z, P.yaw, Number(P.crouch), Number(P.dead), P.health, P.bleed, P.reviveProgress];
   }
 
   function worldFrame(current) {
     const G = UP.Game, M = UP.Map, P = UP.Player, box = UP.Machines.box;
     return {
       pose: playerPose(), phase: G.state, round: G.round, toSpawn: G.toSpawn, countdown: G.intermission,
-      points: P.points, kills: P.kills, headshots: P.headshots, earned: P.pointsEarned,
+      points: partner.points, kills: partner.kills, headshots: partner.headshots, earned: partner.pointsEarned,
       zombies: UP.Zombies.snapshot(), power: M.powerOn, blackout: M.blackout,
       doors: M.doors.map(d => Number(d.opened)),
       windows: M.windows.map(w => w.planks.reduce((mask, p, i) => mask | (Number(!p.broken) << i), 0)),
-      box: [box.spotIdx, box.lid.rotation.x],
-      spit: UP.Zombies.spitSnapshot(),
-      health: partner.health, hit: current.lastHit,
+      box: [box.spotIdx, box.lid.rotation.x, box.state, box.offerId, box.shownId ?? null],
+      spit: UP.Zombies.spitSnapshot(), projectiles: P.coopProjectiles(),
+      supply: G._supply?.group.position.toArray() || null,
+      effects: G.effects, drops: UP.Powerups.snapshot(),
+      papBusy: !!UP.Machines.papPending,
+      health: partner.health, maxHealth: partner.maxHealth, armor: partner.armor, perks: partner.perks,
+      reviveUsed: !!partner.reviveUsed, life: [partner.dead, partner.bleed, partner.reviveProgress], spawn: partner.spawn,
+      weapons: partner.slots.map(w => [w.def.id, w.tier, w.roomWeapon, w.roomAmmo, w.mag, w.reserve]),
+      selectedId: partner.selectedId, hit: partner.hitFeedback, note: partner.notify,
+      ping: current.ping,
     };
   }
 
@@ -235,33 +307,84 @@
     const f = current.frame, G = UP.Game, P = UP.Player, M = UP.Map;
     if (!f || current.applied === f) return;
     current.applied = f;
+    if (G.state === 'over') return;
+    if (f.phase !== 'over') G.state = f.phase;
+    if (Number.isInteger(f.round) && f.round >= 0 && f.round !== G.round) {
+      G.round = f.round;
+      UP.HUD.announce('ROUND ' + G.round, 1.8);
+    }
+    if (Number.isFinite(f.countdown)) G.intermission = f.countdown;
+    if (Number.isInteger(f.toSpawn)) G.toSpawn = f.toSpawn;
+    if (Number.isFinite(f.points)) {
+      const hitAward = Array.isArray(f.hit) && f.hit[0] > current.hitCount ? (Number(f.hit[3]) || 0) : 0;
+      const change = f.points - P.points - hitAward;
+      if (change && current.receivedPoints) UP.HUD.floatPoints(change);
+      current.receivedPoints = true;
+      P.points = f.points;
+    }
+    if (Number.isFinite(f.kills)) P.kills = f.kills;
+    if (Number.isFinite(f.headshots)) P.headshots = f.headshots;
+    if (Number.isFinite(f.earned)) P.pointsEarned = f.earned;
     if (f.phase === 'over') {
       G.gameOver();
       $('go-best').textContent = 'CO-OP RUN ENDED';
       return;
     }
-    if (G.state === 'over') return;
-    if (G.state !== 'paused' && f.phase !== 'paused') G.state = f.phase;
-    if (Number.isInteger(f.round) && f.round >= 0 && f.round !== G.round) {
-      G.round = f.round;
-      for (const w of P.slots) if (w) w.reserve = w.stats.reserve;
-      UP.HUD.announce('ROUND ' + G.round, 1.8);
+    if (typeof f.power === 'boolean' && M.powerOn !== f.power) {
+      M.setPower(f.power);
+      UP.Machines.syncPower(f.power);
     }
-    if (Number.isFinite(f.countdown)) G.intermission = f.countdown;
-    if (Number.isInteger(f.toSpawn)) G.toSpawn = f.toSpawn;
-    if (Number.isFinite(f.points)) P.points = f.points;
-    if (Number.isFinite(f.kills)) P.kills = f.kills;
-    if (Number.isFinite(f.headshots)) P.headshots = f.headshots;
-    if (Number.isFinite(f.earned)) P.pointsEarned = f.earned;
-    if (typeof f.power === 'boolean' && M.powerOn !== f.power) M.setPower(f.power);
     if (typeof f.blackout === 'boolean' && M.blackout !== f.blackout) M.setBlackout(f.blackout);
     if (Array.isArray(f.doors)) M.doors.forEach((d, i) => { if (f.doors[i] === 1) M.openDoor(d); });
     if (Array.isArray(f.windows)) M.windows.forEach((w, i) => {
       if (Number.isInteger(f.windows[i])) M.syncBarricade(w, f.windows[i]);
     });
-    if (Array.isArray(f.box) && f.box.length === 2 && f.box.every(Number.isFinite)) UP.Machines.syncBox(f.box[0], f.box[1]);
+    if (Array.isArray(f.box) && f.box.length === 5 && f.box.slice(0, 2).every(Number.isFinite)) UP.Machines.syncBox(...f.box);
+    UP.Machines.remotePap = f.papBusy === true;
+    G.syncSupply(f.supply);
+    if (Array.isArray(f.drops)) UP.Powerups.syncSnapshot(f.drops);
+    if (f.effects && typeof f.effects === 'object') {
+      for (const type of ['INSTA', 'DOUBLE', 'FIRE']) if (Number.isFinite(f.effects[type])) G.effects[type] = f.effects[type];
+      document.body.classList.toggle('insta', G.effects.INSTA > 0);
+    }
     if (Array.isArray(f.zombies)) UP.Zombies.applySnapshot(f.zombies, G.round);
     if (Array.isArray(f.spit)) UP.Zombies.syncSpits(f.spit);
+    if (Array.isArray(f.projectiles)) P.syncCoopProjectiles(f.projectiles);
+    if (Array.isArray(f.weapons)) P.syncCoopWeapons(f.weapons, f.selectedId);
+    if (f.perks && typeof f.perks === 'object') {
+      const signature = JSON.stringify(f.perks);
+      if (current.perks !== signature) {
+        current.perks = signature;
+        if (f.perks.stamin && !P.perks.stamin) P.stamina = 8;
+        P.staminaMax = f.perks.stamin ? 8 : 4;
+        P.perks = f.perks;
+        UP.HUD.refreshPerks();
+      }
+    }
+    P.reviveUsed = f.reviveUsed === true;
+    if (Number.isFinite(f.maxHealth)) P.maxHealth = UP.clamp(f.maxHealth, 1, 250);
+    if (Number.isFinite(f.armor)) P.armor = UP.clamp(f.armor, 0, 100);
+    if (Array.isArray(f.spawn) && f.spawn.length === 4 && f.spawn.every(Number.isFinite) && f.spawn[0] > current.spawnId) {
+      current.spawnId = f.spawn[0];
+      P.placeOnFloor(...f.spawn.slice(1));
+    }
+    if (Array.isArray(f.life) && f.life.length === 3) {
+      const [dead, bleed, revive] = f.life;
+      if (dead && !P.dead) P.clearInput();
+      P.dead = dead === true;
+      P.bleed = UP.clamp(bleed, 0, 25);
+      P.reviveProgress = UP.clamp(revive, 0, UP.CoopPlayer.reviveTime);
+    }
+    if (Array.isArray(f.note) && f.note[0] > current.noteCount) {
+      const [id, type, message, duration, color] = f.note;
+      current.noteCount = id;
+      if (type === 'deny') P.deny();
+      else if (type === 'pap') P.beginPap(duration);
+      else {
+        if (type === 'drink') P.beginDrink(color);
+        if (typeof message === 'string') P.announce(message, duration);
+      }
+    }
     if (Array.isArray(f.hit) && f.hit[0] > current.hitCount) {
       current.hitCount = f.hit[0];
       const [, head, killed, amount] = f.hit;
@@ -275,9 +398,9 @@
         UP.Audio.hurt();
         UP.HUD.damageFlash(0.5);
       }
-      current.health = P.health = UP.clamp(f.health, 0, 100);
-      if (P.health <= 0) { P.dead = true; G.gameOver(); }
+      current.health = P.health = UP.clamp(f.health, 0, P.maxHealth);
     }
+    if (current.pose) readPing(current, f.ping, current.remote.pos);
   }
 
   function makeAvatar() {
@@ -308,14 +431,19 @@
 
   function updatePartner(current, dt, now) {
     const guest = current.role === 'guest';
-    const posed = current.pose && now - current.lastPose < 2600;
+    const posed = freshPose(current);
     const label = $('coop-peer');
     const dead = guest ? !!current.pose?.[5] : partner.dead;
+    const bleed = guest ? current.pose?.[7] : partner.bleed;
     const health = guest ? current.pose?.[6] : partner.health;
-    const status = current.frame?.phase === 'paused' ? 'HOST PAUSED' :
-      !posed ? 'WAITING FOR PARTNER' : dead ? 'PARTNER DOWN' : 'PARTNER ' + Math.ceil(health) + ' HP';
+    const status = !posed ? 'WAITING FOR PARTNER' : dead ?
+      bleed > 0 ? 'PARTNER DOWN · ' + Math.ceil(bleed) + 's' : 'PARTNER SPECTATING' :
+      'PARTNER ' + Math.ceil(health) + ' HP';
     if (label.textContent !== status) label.textContent = status;
-    if (!posed || dead) { if (avatar) avatar.visible = false; return; }
+    const last = !!posed && dead && !UP.Player.dead && UP.Game.isRunning();
+    if (last && !current.lastSurvivor) UP.HUD.eventBanner('LAST SURVIVOR', 2.4);
+    current.lastSurvivor = last;
+    if (!posed || (dead && bleed <= 0)) { if (avatar) avatar.visible = false; return; }
     if (!avatar) avatar = makeAvatar();
     const [x, y, z, yaw, crouch] = current.pose;
     const alpha = 1 - Math.exp(-dt * 15), p = avatar.position;
@@ -324,50 +452,130 @@
     else p.set(UP.lerp(p.x, x, alpha), UP.lerp(p.y, y, alpha), UP.lerp(p.z, z, alpha));
     const turn = yaw - avatar.rotation.y;
     avatar.rotation.y += Math.atan2(Math.sin(turn), Math.cos(turn)) * alpha;
-    avatar.scale.y = UP.lerp(avatar.scale.y, crouch ? 0.66 : 1, alpha);
-    const stride = Math.sin(now * 0.011) * Math.min(0.64, step * 3);
+    avatar.rotation.x = UP.lerp(avatar.rotation.x, dead ? -0.95 : 0, alpha);
+    avatar.scale.y = UP.lerp(avatar.scale.y, dead ? 0.48 : crouch ? 0.66 : 1, alpha);
+    const stride = dead ? 0 : Math.sin(now * 0.011) * Math.min(0.64, step * 3);
     avatar.userData.legs[0].rotation.x = stride;
     avatar.userData.legs[1].rotation.x = -stride;
     avatar.visible = true;
   }
 
+  function updateLifeView() {
+    const P = UP.Player, label = $('coop-life');
+    label.hidden = !P.dead;
+    P.viewRoot.visible = !P.dead;
+    if (!P.dead) return;
+    const status = P.bleed > 0 ?
+      'DOWNED · ' + Math.ceil(P.bleed) + 's' +
+        (P.reviveProgress > 0 ? ' · REVIVING ' + Math.floor(100 * P.reviveProgress / UP.CoopPlayer.reviveTime) + '%' : '') :
+      'SPECTATING · BACK NEXT ROUND';
+    if (label.textContent !== status) label.textContent = status;
+    if (P.bleed > 0) {
+      P.camera.position.y = P.pos.y + 0.58;
+      return;
+    }
+    const teammate = otherPlayer();
+    if (!teammate || teammate.dead) return;
+    const { x, y, z } = teammate.pos;
+    const dx = Math.sin(teammate.yaw), dz = Math.cos(teammate.yaw);
+    const blocked = UP.Map.segmentBlocked(x, z, x + dx * 2.7, z + dz * 2.7, y + 1.62, y + 2.21);
+    P.camera.position.set(x + dx * (blocked ? 0.18 : 2.7), y + (blocked ? 1.67 : 2.21), z + dz * (blocked ? 0.18 : 2.7));
+    P.camera.lookAt(x - dx * 3.2, y + 1.48, z - dz * 3.2);
+  }
+
+  function guestFrame(current) {
+    const P = UP.Player;
+    const frame = {
+      pose: playerPose(), shots: current.shots.splice(0, 3), held: UP.Game._keyF && !UP.Game.localPaused,
+      action: current.use, spawnId: current.spawnId, cur: P.cur,
+      ping: current.ping,
+      ammo: P.slots.map(w => w && [w.roomWeapon, w.roomAmmo, w.mag, w.reserve]),
+    };
+    current.use = null;
+    return frame;
+  }
+
   function update(dt) {
     const current = room;
     if (!current?.active || !current.ready) return;
-    const now = performance.now(), G = UP.Game;
-    if (current.role === 'guest') applyWorld(current);
-    else if (!partner.dead && G.state !== 'paused' && G.time - partner.lastHit > 4) {
-      partner.health = Math.min(100, partner.health + dt * 14);
-    }
+    const now = performance.now();
+    if (!isHost()) applyWorld(current);
     updatePartner(current, dt, now);
+    if (UP.Game.isRunning()) updateLifeView();
+    if (marker?.visible) {
+      marker.visible = now < pingUntil;
+      marker.quaternion.copy(UP.Main.camera.quaternion);
+    }
     if (now - current.sentAt < 75 || !current.transport.canSend()) return;
     current.sentAt = now;
-    const frame = current.role === 'host' ? worldFrame(current) : { pose: playerPose(), shots: current.shots.splice(0, 3) };
+    const frame = isHost() ? worldFrame(current) : guestFrame(current);
     current.transport.send(frame);
   }
 
   window.UP.Coop = {
     bind, leave, update,
+    isHost,
     isActive: () => !!room?.active,
     isGuest: () => !!room?.active && room.role === 'guest',
-    partner: () => room?.active && room.role === 'host' && room.pose && performance.now() - room.lastPose < 2600 ? partner : null,
+    partner: () => isHost() ? otherPlayer() : null,
+    target: () => UP.Player.dead && isHost() ? otherPlayer() : null,
+    down: UP.CoopPlayer.down,
+    canRevive(player) { return UP.CoopPlayer.canRevive(player, player === UP.Player ? otherPlayer() : UP.Player); },
+    revivePercent(player) {
+      const downed = player === UP.Player ? otherPlayer() : UP.Player;
+      return Math.floor(100 * (downed?.reviveProgress || 0) / UP.CoopPlayer.reviveTime);
+    },
+    queueUse(id) { if (room?.role === 'guest') room.use = id; },
     queueShot(id, from, dir) {
-      if (room?.active && room.role === 'guest' && weapons.has(id) && room.shots.length < 6) {
+      if (room?.active && room.role === 'guest' && Number.isFinite(id) && room.shots.length < 6) {
         room.shots.push([id, from.x, from.y, from.z, dir.x, dir.y, dir.z]);
       }
     },
     updateGuest(dt) {
       const G = UP.Game;
-      if (room.frame?.phase === 'paused') {
-        UP.Player.clearInput();
-        return;
-      }
       G.time += dt;
+      if (G.unstuckCd > 0) G.unstuckCd = Math.max(0, G.unstuckCd - dt);
       UP.Player.update(dt);
       UP.Zombies.updateRemote(dt);
+      UP.Machines.animateFixtures(dt, G.time);
+      UP.Powerups.animateRemote(dt);
       UP.Map.update(dt, G.time);
+      G.updateInteractions(dt, UP.Player, G._keyF, true);
       UP.HUD.update(dt);
       UP.Audio.updateAmbience(dt, G.round);
+    },
+    updateHost(dt) {
+      if (!isHost()) return;
+      const P = UP.Player, G = UP.Game, other = otherPlayer();
+      const rules = UP.CoopPlayer;
+      partner.busy = Math.max(0, partner.busy - dt);
+      partner.drinkT = Math.max(0, partner.drinkT - dt);
+      if (!partner.dead && G.time - partner.lastHurt > 4) partner.health = Math.min(partner.maxHealth, partner.health + dt * 14);
+      const guestHolding = other?.held && performance.now() - room.lastPose < 550;
+      rules.tickDowned(P, other, guestHolding, dt);
+      rules.tickDowned(partner, P, G._keyF && !G.localPaused, dt);
+      if (P.dead && (partner.dead || (!other && P.bleed <= 0))) { G.gameOver(); return; }
+      if (other && !(guestHolding && rules.canRevive(other, P))) {
+        G.updateInteractions(dt, other, guestHolding, false, other.action);
+      }
+      partner.action = null;
+    },
+    startRound() {
+      if (!isHost()) return;
+      const P = UP.Player, rules = UP.CoopPlayer;
+      if (P.dead && !partner.dead) {
+        P.placeOnFloor(...rules.floorNear(partner.pos));
+        rules.revive(P, P.maxHealth);
+        P.announce('BACK IN ACTION', 1.3);
+      }
+      if (partner.dead && !P.dead) {
+        const at = rules.floorNear(P.pos);
+        partner.pos.set(...at);
+        partner.spawn = [++partner.spawnId, ...at];
+        partner.held = false;
+        rules.revive(partner, partner.maxHealth);
+        partner.announce('BACK IN ACTION', 1.3);
+      }
     },
   };
 })();

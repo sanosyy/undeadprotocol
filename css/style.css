@@ -239,3 +239,4 @@ body.insta #crosshair .ch { background:#ff8888; }
 #coop-code { width: 8.6rem; padding: 8px; font: inherit; color: #eef6f6; background: #0b151a; border: 1px solid #678087; text-transform: uppercase; }
 #coop-room { color: #7fe5e4; font-size: 1.05rem; letter-spacing: .14em; user-select: all; }
 #coop-peer { color: #7fe5e4; }
+#coop-life { color: #ffc081; }

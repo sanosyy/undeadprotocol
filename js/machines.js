@@ -60,8 +60,7 @@ window.UP = window.UP || {};
     MAC.interactables.push({
       x: x + Math.sin(ry) * 0.57, y: y + 1, z: z + Math.cos(ry) * 0.57, r: 2.1,
       machine,
-      label() {
-        const P = UP.Player;
+      label(P = UP.Player) {
         if (P.perks[def.id] && def.id !== 'revive') return `OWNED — ${def.name}`;
         if (def.id === 'revive' && P.perks.revive) return `OWNED — SECOND WIND`;
         const count = Object.keys(P.perks).length - (P.reviveUsed ? 1 : 0);
@@ -69,18 +68,15 @@ window.UP = window.UP || {};
         if (needsPower && !UP.Map.powerOn) return `${def.name} — REQUIRES POWER`;
         return `BUY ${def.name} [${def.cost}]`;
       },
-      use() {
-        const P = UP.Player;
+      use(P = UP.Player) {
         if (P.drinkT > 0) return;
         if (P.perks[def.id] && def.id !== 'revive') return;
         const count = Object.keys(P.perks).length - (P.reviveUsed ? 1 : 0);
-        if (count >= 4) { UP.Audio.deny(); return; }
-        if (needsPower && !UP.Map.powerOn) { UP.Audio.deny(); return; }
-        if (!P.spend(def.cost)) { UP.Audio.deny(); UP.HUD.promptDeny(); return; }
-        applyPerk(def.id);
+        if (count >= 4 || (needsPower && !UP.Map.powerOn) || !P.spend(def.cost)) { P.deny(); return; }
+        applyPerk(P, def.id);
         UP.Audio.perkJingle(def.idx);
-        UP.HUD.refreshPerks();
-        UP.HUD.announce(def.name, 1.4);
+        if (P === UP.Player) UP.HUD.refreshPerks();
+        P.announce(def.name, 1.4);
         cabinet.dispense = 0;
         P.beginDrink(def.color);
       },
@@ -88,8 +84,7 @@ window.UP = window.UP || {};
     return machine;
   }
 
-  function applyPerk(id) {
-    const P = UP.Player;
+  function applyPerk(P, id) {
     P.perks[id] = true;
     switch (id) {
       case 'revive': P.reviveUsed = false; break;
@@ -120,8 +115,7 @@ window.UP = window.UP || {};
 
     MAC.interactables.push({
       x, y: y + 1, z, r: 2.0,
-      label() {
-        const P = UP.Player;
+      label(P = UP.Player) {
         const owned = P.findWeapon(def.id);
         if (owned) {
           if (owned.reserve >= owned.stats.reserve) return `${def.name} — AMMO FULL`;
@@ -129,19 +123,17 @@ window.UP = window.UP || {};
         }
         return `BUY ${def.name} [${def.cost}]`;
       },
-      use() {
-        const P = UP.Player;
+      use(P = UP.Player) {
         const owned = P.findWeapon(def.id);
         if (owned) {
-          if (owned.reserve >= owned.stats.reserve) { UP.Audio.deny(); return; }
-          if (!P.spend(def.cost / 2)) { UP.Audio.deny(); UP.HUD.promptDeny(); return; }
-          owned.reserve = owned.stats.reserve;
+          if (owned.reserve >= owned.stats.reserve || !P.spend(def.cost / 2)) { P.deny(); return; }
+          P.refill(owned);
           UP.Audio.purchase();
         } else {
-          if (!P.spend(def.cost)) { UP.Audio.deny(); UP.HUD.promptDeny(); return; }
+          if (!P.spend(def.cost)) { P.deny(); return; }
           P.giveWeapon(def.id, 0);
           UP.Audio.purchase();
-          UP.HUD.announce(def.name, 1.2);
+          P.announce(def.name, 1.2);
         }
       },
     });
@@ -167,9 +159,21 @@ window.UP = window.UP || {};
     Object.assign(collider, { x1: x - dx, x2: x + dx, y1: y, y2: y + 0.74, z1: z - dz, z2: z + dz });
   }
 
-  MAC.syncBox = function (index, angle) {
+  MAC.syncBox = function (index, angle, state, offerId, shownId) {
+    const b = MAC.box;
     if (BOX_SPOTS[index] && MAC.box.spotIdx !== index) setBoxSpot(index);
-    MAC.box.lid.rotation.x = angle;
+    b.lid.rotation.x = angle;
+    b.state = state;
+    b.offerId = Object.hasOwn(UP.Weapons.DEFS, offerId) ? offerId : null;
+    const display = state === 'offer' ? b.offerId : state === 'spinning' ? shownId : null;
+    if (b.shownId === display) return;
+    for (const model of Object.values(MAC.boxModels)) model.visible = false;
+    b.shownId = Object.hasOwn(UP.Weapons.DEFS, display) ? display : null;
+    if (b.shownId) {
+      const model = boxModel(b.shownId);
+      model.visible = true;
+      model.position.y = 1.0;
+    }
   };
 
   function buildMysteryBox() {
@@ -203,30 +207,29 @@ window.UP = window.UP || {};
           const cost = UP.Game.effects.FIRE > 0 ? 10 : 500;
           return `MYSTERY BOX [${cost}]`;
         }
-        if (b.state === 'offer') {
+        if (b.state === 'offer' && b.offerId) {
           const st = UP.Weapons.stats(UP.Weapons.DEFS[b.offerId], 0);
           return `TAKE ${st.name}`;
         }
         return null;
       },
-      use() {
+      use(P = UP.Player) {
         const b = MAC.box;
-        const P = UP.Player;
         if (b.state === 'closed') {
           const cost = UP.Game.effects.FIRE > 0 ? 10 : 500;
-          if (!P.spend(cost)) { UP.Audio.deny(); UP.HUD.promptDeny(); return; }
+          if (!P.spend(cost)) { P.deny(); return; }
           b.state = 'spinning';
           b.t = 0; b.cycleT = 0; b.cycleN = 0;
           b.uses++;
           b.offerId = UP.Weapons.boxRoll();
           UP.Audio.boxOpen();
         } else if (b.state === 'offer') {
-          const slot = P.giveWeapon(b.offerId, 0);
+          P.giveWeapon(b.offerId, 0);
           b.state = 'closing';
           b.t = 0;
           UP.Audio.purchase();
           const st = UP.Weapons.stats(UP.Weapons.DEFS[b.offerId], 0);
-          UP.HUD.announce(st.name, 1.4);
+          P.announce(st.name, 1.4);
           hideOffer();
         }
       },
@@ -236,7 +239,7 @@ window.UP = window.UP || {};
   function hideOffer() {
     const b = MAC.box;
     for (const model of Object.values(MAC.boxModels)) model.visible = false;
-    b.offerId = null;
+    b.offerId = b.shownId = null;
   }
 
   function boxModel(id) {
@@ -268,25 +271,23 @@ window.UP = window.UP || {};
 
     MAC.interactables.push({
       x: x + Math.sin(ry) * 0.63, y: y + 1, z: z + Math.cos(ry) * 0.63, r: 2.1,
-      label() {
-        const P = UP.Player;
+      label(P = UP.Player) {
         const w = P.curWeapon();
         if (!UP.Map.powerOn) return 'PACK-A-PUNCH — REQUIRES POWER';
         if (!w) return null;
-        if (MAC.papPending) return 'UPGRADING...';
+        if (MAC.papPending || MAC.remotePap) return 'UPGRADING...';
         if (w.tier >= 3) return `${w.stats.name} — MAX TIER`;
         const cost = UP.Weapons.PAP_TIERS[w.tier + 1].cost;
         return `UPGRADE ${w.stats.name} [${cost}]`;
       },
-      use() {
-        const P = UP.Player;
-        if (!UP.Map.powerOn) { UP.Audio.deny(); return; }
+      use(P = UP.Player) {
+        if (!UP.Map.powerOn) { P.deny(); return; }
         if (MAC.papPending) return;
         const w = P.curWeapon();
         if (!w || w.tier >= 3) return;
         const cost = UP.Weapons.PAP_TIERS[w.tier + 1].cost;
-        if (!P.spend(cost)) { UP.Audio.deny(); UP.HUD.promptDeny(); return; }
-        MAC.papPending = { slot: P.cur, weapon: w, cost, t: 2.4 };
+        if (!P.spend(cost)) { P.deny(); return; }
+        MAC.papPending = { player: P, slot: P.cur, weapon: w, cost, t: 2.4 };
         const workpiece = UP.Weapons.buildModel(w.def, w.tier);
         workpiece.position.set(0, 0.13, 0);
         workpiece.rotation.y = Math.PI / 2;
@@ -342,14 +343,14 @@ window.UP = window.UP || {};
         if (UP.Map.powerOn) return 'GENERATOR ONLINE';
         return 'ACTIVATE GENERATOR';
       },
-      use() {
+      use(P = UP.Player) {
         if (UP.Map.powerOn) return;
         UP.Map.setPower(true);
         MAC.generator.lever.rotation.x = 0.9;
         MAC.generator.lampMat.emissive.setHex(0x22ff44);
         UP.Audio.generator({ x, y, z });
         setPoweredVisuals(true);
-        UP.HUD.announce('POWER RESTORED', 2.2);
+        P.announce('POWER RESTORED', 2.2);
       },
     });
   }
@@ -376,18 +377,15 @@ window.UP = window.UP || {};
 
     MAC.interactables.push({
       x, y: y + 1, z, r: 2.0,
-      label() {
-        const P = UP.Player;
+      label(P = UP.Player) {
         if (P.armor >= 100) return 'ARMOR AT FULL';
         return `BODY ARMOR [500]`;
       },
-      use() {
-        const P = UP.Player;
-        if (P.armor >= 100) { UP.Audio.deny(); return; }
-        if (!P.spend(500)) { UP.Audio.deny(); UP.HUD.promptDeny(); return; }
+      use(P = UP.Player) {
+        if (P.armor >= 100 || !P.spend(500)) { P.deny(); return; }
         P.armor = 100;
         UP.Audio.purchase();
-        UP.HUD.announce('ARMOR EQUIPPED', 1.2);
+        P.announce('ARMOR EQUIPPED', 1.2);
       },
     });
   }
@@ -403,13 +401,12 @@ window.UP = window.UP || {};
           if (door.needsPower && !UP.Map.powerOn) return `${door.name} — REQUIRES POWER`;
           return `OPEN ${door.name} [${door.cost}]`;
         },
-        use() {
+        use(P = UP.Player) {
           if (door.opened) return;
-          if (door.needsPower && !UP.Map.powerOn) { UP.Audio.deny(); return; }
-          if (!UP.Player.spend(door.cost)) { UP.Audio.deny(); UP.HUD.promptDeny(); return; }
+          if ((door.needsPower && !UP.Map.powerOn) || !P.spend(door.cost)) { P.deny(); return; }
           UP.Map.openDoor(door);
           UP.Audio.door({ x: door.x, y: door.yBase + 1, z: door.z });
-          UP.HUD.announce(door.name, 1.2);
+          P.announce(door.name, 1.2);
         },
       });
     }
@@ -426,7 +423,7 @@ window.UP = window.UP || {};
     }
     return best;
   };
-  MAC.repairPlank = function (win) {
+  MAC.repairPlank = function (win, P = UP.Player) {
     // find first broken plank from top
     for (let i = 4; i >= 0; i--) {
       const p = win.planks[i];
@@ -437,7 +434,7 @@ window.UP = window.UP || {};
         p.mesh.position.set(p.homeX - win.outX * 0.29, p.homeY - 0.32, p.homeZ - win.outZ * 0.29);
         win.count++;
         UP.Audio.plank({ x: win.cx, y: 1, z: win.cz });
-        UP.Player.addPoints(10);
+        P.addPoints(10);
         return true;
       }
     }
@@ -481,6 +478,11 @@ window.UP = window.UP || {};
     }
   }
   MAC.setPoweredVisuals = setPoweredVisuals;
+  MAC.syncPower = function (on) {
+    MAC.generator.lever.rotation.x = on ? 0.9 : -0.9;
+    MAC.generator.lampMat.emissive.setHex(on ? 0x22ff44 : 0xff2222);
+    setPoweredVisuals(on);
+  };
 
   MAC.reset = function () {
     const b = MAC.box;
@@ -491,6 +493,7 @@ window.UP = window.UP || {};
     b.beam.intensity = 0.9;
     MAC.ambientT = 0;
     MAC.papPending = null;
+    MAC.remotePap = false;
     clearWorkpiece();
     MAC.generator.lever.rotation.x = -0.9;
     MAC.generator.lampMat.emissive.setHex(0xff2222);
@@ -506,8 +509,7 @@ window.UP = window.UP || {};
   };
 
   /* ===================  per-frame  =================== */
-  MAC.update = function (dt, time) {
-    const b = MAC.box;
+  MAC.animateFixtures = function (dt, time) {
     const p = UP.Player.pos;
     MAC.ambientT -= dt;
     for (const m of MAC.perks) {
@@ -520,7 +522,12 @@ window.UP = window.UP || {};
       }
     }
     // pap gear spin
-    if (UP.Map.powerOn) MAC.pap.gear.rotation.z += dt * (MAC.papPending ? 6.2 : 1.2);
+    if (UP.Map.powerOn) MAC.pap.gear.rotation.z += dt * (MAC.papPending || MAC.remotePap ? 6.2 : 1.2);
+  };
+
+  MAC.update = function (dt, time) {
+    MAC.animateFixtures(dt, time);
+    const b = MAC.box;
 
     // mystery box animation
     if (b.state === 'spinning') {
@@ -587,15 +594,14 @@ window.UP = window.UP || {};
       MAC.pap.slotMat.emissiveIntensity = 0.64 + Math.sin(time * 6) * 0.2;
       MAC.pap.tray.position.z = 0.42 - Math.sin(t * Math.PI) * 0.33;
       if (MAC.papPending.t <= 0) {
-        const P = UP.Player;
-        const { slot, weapon, cost } = MAC.papPending;
+        const { player: P, slot, weapon, cost } = MAC.papPending;
         const upgraded = P.slots[slot] === weapon ? P.upgradeWeapon(slot) : null;
         if (!upgraded) P.points += cost;
         clearWorkpiece();
         MAC.papPending = null;
         MAC.pap.slotMat.emissiveIntensity = 1.0;
         UP.Audio.papDone();
-        UP.HUD.announce(upgraded ? 'WEAPON UPGRADED' : 'UPGRADE REFUNDED', 1.8);
+        P.announce(upgraded ? 'WEAPON UPGRADED' : 'UPGRADE REFUNDED', 1.8);
       }
     }
   };

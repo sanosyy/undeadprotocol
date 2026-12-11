@@ -60,21 +60,32 @@ test('a high ledge drops onto the lower playable floor and movement continues', 
   assert.equal(player.onGround, true);
 });
 
-test('falling into a prop recovers to solid footing instead of an airborne checkpoint', () => {
+test('the edge of a prop blocks entry before recovery is needed', () => {
   const prop = { x1: 1.4, x2: 2.4, y1: -3, y2: -1.15, z1: -0.6, z2: 0.6 };
   const { player, place, key, tick } = fixture(splitLevel(-0.1), [prop]);
   place(0.4, -0.1, 0);
   key('KeyD');
-  for (let i = 0; i < 60 && player.pos.x < 1.5; i++) tick();
-  assert.ok(player.pos.x >= 1.5 && !player.onGround);
+  tick(60);
   key('KeyD', false);
   tick(85);
-  assert.ok(player.pos.x <= 1.2);
+  assert.ok(player.pos.x > 1.06 && player.pos.x <= 1.2);
   assert.equal(player.pos.y, -0.1);
   assert.equal(player.onGround, true);
   key('KeyA');
   tick(25);
   assert.ok(player.pos.x < 0.5);
+});
+
+test('jumping into a low prop stops at its face and keeps the current position', () => {
+  const crate = { x1: 2, x2: 3, y1: 0, y2: 0.48, z1: -0.6, z2: 0.6 };
+  const { player, place, key, tick } = fixture([ground], [crate]);
+  place(1.3, 0, 0);
+  key('KeyD');
+  key('Space');
+  tick(60);
+  assert.ok(player.pos.x > 1.55 && player.pos.x <= 1.66);
+  assert.equal(player.pos.y, 0);
+  assert.equal(player.onGround, true);
 });
 
 test('a drop outside the playable floor lands at the last safe position', () => {

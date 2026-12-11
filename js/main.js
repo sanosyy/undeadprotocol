@@ -119,6 +119,15 @@
       Main.clock = new THREE.Clock();
       Main._booted = true;
       requestAnimationFrame(loop);
+      // Browsers stop animation frames in hidden tabs. Keep the host's world
+      // ticking as long as the browser continues to schedule background timers.
+      setInterval(() => {
+        if (document.hidden && UP.Coop.isHost() && UP.Game.isRunning()) {
+          const elapsed = Math.min(Main.clock.getDelta(), 0.3);
+          for (let t = elapsed; t > 0; t -= 0.05) UP.Game.update(Math.min(t, 0.05));
+          UP.Coop.update(elapsed);
+        }
+      }, 80);
     } catch (e) {
       const msg = String((e && e.message) || e);
       if (/webgl|3d context/i.test(msg) || !webglProbe()) {
@@ -196,10 +205,21 @@
   function pauseForInput() {
     UP.Player.clearInput();
     const game = UP.Game;
-    if (game.state !== 'playing' && game.state !== 'intermission') return;
-    game._pausedFrom = game.state;
-    game.state = 'paused';
+    if (!game.isRunning()) return;
+    if (UP.Coop.isActive()) game.localPaused = true;
+    else {
+      game._pausedFrom = game.state;
+      game.state = 'paused';
+    }
     showMenu('pause-menu');
+  }
+
+  function resumeInput() {
+    const G = UP.Game;
+    if (!G.localPaused && G.state !== 'paused') return;
+    if (G.state === 'paused') G.state = G._pausedFrom || 'playing';
+    G.localPaused = false;
+    hideMenus();
   }
 
   function bindMenus() {
@@ -273,10 +293,7 @@
     document.addEventListener('pointerlockchange', () => {
       const canvas = $('c');
       if (document.pointerLockElement === canvas) {
-        if (G.state === 'paused') {
-          G.state = G._pausedFrom || 'playing';
-          hideMenus();
-        }
+        resumeInput();
       } else pauseForInput();
     });
     document.addEventListener('pointerlockerror', pauseForInput);
@@ -291,11 +308,7 @@
 
   function lockPointer() {
     const canvas = $('c');
-    if (document.pointerLockElement === canvas && UP.Game.state === 'paused') {
-      UP.Game.state = UP.Game._pausedFrom || 'playing';
-      hideMenus();
-      return;
-    }
+    if (document.pointerLockElement === canvas) { resumeInput(); return; }
     try { canvas.requestPointerLock()?.catch(pauseForInput); } catch (e) { pauseForInput(); }
   }
 

@@ -25,9 +25,8 @@ window.UP = window.UP || {};
     _timeouts: [],
     _explosions: [],
     _keyF: false,
-    _repairT: 0,
-    _promptTarget: null,
     _supply: null,
+    localPaused: false,
   };
 
   /* ---------------- helpers ---------------- */
@@ -35,6 +34,7 @@ window.UP = window.UP || {};
   G.remainingZombies = function () {
     return G.toSpawn + UP.Zombies.countAlive();
   };
+  G.isRunning = () => G.state === 'playing' || G.state === 'intermission';
 
   /* ---------------- explosions ---------------- */
   const explosions = [];
@@ -49,7 +49,7 @@ window.UP = window.UP || {};
   }
 
   /* Splash damage + visual. hurtPlayer also applies falloff damage to player. */
-  G.explosion = function (pos, radius, dmg, hurtPlayer, color = 0xffaa44) {
+  G.explosion = function (pos, radius, dmg, hurtPlayer, color = 0xffaa44, source = UP.Player) {
     const compact = radius < 2;
     const effect = explosions.find(e => e.t <= 0);
     if (effect) {
@@ -73,7 +73,7 @@ window.UP = window.UP || {};
       if (d < radius && Math.abs(z.y + 1 - pos.y) < radius + 1.5) {
         const fall = 1 - d / radius * 0.7;
         const killed = UP.Zombies.damage(z, dmg * fall, 'body', 1);
-        if (killed) G.onZombieKilled(z, false, false, null);
+        if (killed) G.onZombieKilled(z, false, false, source);
       }
     }
     if (hurtPlayer) {
@@ -95,8 +95,7 @@ window.UP = window.UP || {};
   };
 
   /* ---------------- kill handling ---------------- */
-  G.onZombieKilled = function (z, headshot, exploded, weapon) {
-    const P = UP.Player;
+  G.onZombieKilled = function (z, headshot, exploded, P = UP.Player) {
     P.kills++;
     if (headshot) P.headshots++;
     P.addPoints(100 + (headshot ? 50 : 0));
@@ -124,8 +123,7 @@ window.UP = window.UP || {};
   };
 
   /* ---------------- nuke ---------------- */
-  G.nuke = function () {
-    const P = UP.Player;
+  G.nuke = function (P = UP.Player) {
     UP.HUD.nukeFlash();
     UP.Audio.nuke();
     let n = 0;
@@ -144,6 +142,7 @@ window.UP = window.UP || {};
   G.startRound = function (r) {
     G.round = r;
     G.state = 'playing';
+    UP.Coop?.startRound();
     const isBoss = r % 10 === 0;
     let count = Math.round(4 + r * 2.2 + r * r * 0.08);
     count = Math.min(count, 50);
@@ -175,7 +174,7 @@ window.UP = window.UP || {};
 
   /* ---------------- spawning ---------------- */
   function pickSpawnPoint() {
-    const Map = UP.Map, P = UP.Player;
+    const Map = UP.Map, P = UP.Coop?.target() || UP.Player;
     const entries = [];
     for (const w of Map.windows) {
       if (!Map.rooms[w.roomId].accessible) continue;
@@ -208,7 +207,7 @@ window.UP = window.UP || {};
   }
 
   function spawnBoss() {
-    const Map = UP.Map, P = UP.Player;
+    const Map = UP.Map, P = UP.Coop?.target() || UP.Player;
     const vents = Map.vents.filter(v => Map.rooms[v.roomId].accessible);
     const distance = (x, y, z) => Math.hypot(x - P.pos.x, z - P.pos.z, 4 * (y - P.pos.y));
     const sources = vents.map(vent => ({ vent, distance: distance(vent.x, vent.y, vent.z) }));
@@ -260,41 +259,61 @@ window.UP = window.UP || {};
     }
   }
 
-  function spawnSupplyCrate() {
-    const P = UP.Player;
+  function supplyMesh() {
     if (!G._supplyMesh) {
       G._supplyMesh = new T.Mesh(new T.BoxGeometry(0.8, 0.6, 0.6),
         new T.MeshStandardMaterial({ color: 0x3a4a35, emissive: 0x41622b, emissiveIntensity: 0.7, roughness: 0.8 }));
       UP.Main.scene.add(G._supplyMesh);
     }
-    const g = G._supplyMesh;
+    return G._supplyMesh;
+  }
+
+  function setSupply(g) {
     g.visible = true;
-    const fwd = new T.Vector3(); UP.Main.camera.getWorldDirection(fwd);
-    const x = P.pos.x + fwd.x * 1.8, z = P.pos.z + fwd.z * 1.8;
-    if (UP.Map.hasPlayableFloor(x, z, P.pos.y, 0.45) && !UP.Map.segmentBlocked(P.pos.x, P.pos.z, x, z, P.pos.y + 0.5, P.pos.y + 0.5)) {
-      g.position.set(x, UP.Map.floorHeightAt(x, z, P.pos.y, 0.45) + 0.3, z);
-    } else g.position.copy(P.pos).add(new T.Vector3(0, 0.3, 0));
     G._supply = {
       group: g,
       interactable: {
         x: g.position.x, y: g.position.y + 0.5, z: g.position.z, r: 2.2,
         label() { return 'FREE AMMO SUPPLY'; },
-        use() {
-          const P2 = UP.Player;
-          for (const w of P2.slots) if (w) w.reserve = w.stats.reserve;
+        use(P) {
+          for (const w of P.slots) if (w) P.refill(w);
           UP.Audio.purchase();
-          UP.HUD.announce('AMMO REPLENISHED', 1.4);
+          P.announce('AMMO REPLENISHED', 1.4);
           g.visible = false;
           G._supply = null;
         },
       },
     };
+  }
+
+  function spawnSupplyCrate() {
+    const P = UP.Player, g = supplyMesh();
+    const fwd = new T.Vector3(); UP.Main.camera.getWorldDirection(fwd);
+    const x = P.pos.x + fwd.x * 1.8, z = P.pos.z + fwd.z * 1.8;
+    if (UP.Map.hasPlayableFloor(x, z, P.pos.y, 0.45) && !UP.Map.segmentBlocked(P.pos.x, P.pos.z, x, z, P.pos.y + 0.5, P.pos.y + 0.5)) {
+      g.position.set(x, UP.Map.floorHeightAt(x, z, P.pos.y, 0.45) + 0.3, z);
+    } else g.position.copy(P.pos).add(new T.Vector3(0, 0.3, 0));
+    setSupply(g);
     UP.HUD.eventBanner('EVENT: AMMUNITION SUPPLY DROP INBOUND', 3);
   }
 
+  G.syncSupply = function (position) {
+    if (Array.isArray(position) && position.length === 3 && position.every(Number.isFinite)) {
+      const g = supplyMesh();
+      const [x, y, z] = position;
+      if (G._supply && g.position.x === x && g.position.y === y && g.position.z === z) return;
+      g.position.set(x, y, z);
+      setSupply(g);
+    } else if (G._supply) {
+      G._supply.group.visible = false;
+      G._supply = null;
+    }
+  };
+
   /* ---------------- interactions ---------------- */
-  function updateInteractions(dt) {
-    const P = UP.Player;
+  function targetInteraction(P) {
+    if (P.dead) return null;
+    if (UP.Coop?.canRevive(P)) return { revive: true, label: 'REVIVE PARTNER' };
     const M = UP.Machines;
     // find nearest interactable
     let best = null, bestD = 1e9;
@@ -304,36 +323,50 @@ window.UP = window.UP || {};
       const d = Math.hypot(ix - P.pos.x, iz - P.pos.z);
       if (d < (it.r || 2.2) && d < bestD && Math.abs(P.pos.y + 1 - iy) < 1.6) {
         if (UP.Map.segmentBlocked(P.pos.x, P.pos.z, ix, iz, P.pos.y + 1.35, iy, it.door?.collider)) continue;
-        const label = it.label();
-        if (label !== null && label !== undefined) { best = it; bestD = d; }
+        const label = it.label(P);
+        if (label !== null && label !== undefined) { best = { it, label }; bestD = d; }
       }
     }
     // barricade repair check
     const win = M.nearestWindow(P.pos.x, P.pos.y, P.pos.z);
     const canRepair = win && win.count < 5 && P.pos.y < 3;
 
-    if (best && (!canRepair || bestD < 2.0)) {
-      const label = best.label();
-      const deny = /(REQUIRES POWER|LIMIT|FULL|OWNED)/.test(label) || /REQUIRES POWER/.test(label);
-      UP.HUD.prompt(`<b>«F»</b>&nbsp; ${label}`, deny && !label.includes('['));
-      G._promptTarget = best;
-    } else if (canRepair) {
-      UP.HUD.prompt(win.count === 0 ? `<b>Hold «F»</b>&nbsp; REBUILD BARRICADE` : `<b>Hold «F»</b>&nbsp; REINFORCE BARRICADE [${win.count}/5] +10`);
-      G._promptTarget = { window: win };
-    } else {
-      UP.HUD.hidePrompt();
-      G._promptTarget = null;
-    }
+    if (best && (!canRepair || bestD < 2.0)) return best;
+    if (canRepair) return { window: win, label: win.count === 0 ? 'REBUILD BARRICADE' : `REINFORCE BARRICADE [${win.count}/5] +10` };
+    return null;
+  }
 
-    // hold-to-repair
-    if (G._keyF && G._promptTarget && G._promptTarget.window) {
-      G._repairT -= dt;
-      if (G._repairT <= 0) {
-        G._repairT = 0.42;
-        UP.Machines.repairPlank(G._promptTarget.window);
+  function interactionId(it) {
+    return it === G._supply?.interactable ? 'supply' : UP.Machines.interactables.indexOf(it);
+  }
+
+  G.updateInteractions = function (dt, P, held, show = false, request = null) {
+    const target = show && G.localPaused ? null : targetInteraction(P);
+    if (show) {
+      if (target) {
+        const { label, revive, window: win } = target;
+        const progress = revive ? UP.Coop.revivePercent(P) : 0;
+        const prefix = revive || win ? 'Hold «F»' : '«F»';
+        UP.HUD.prompt(`<b>${prefix}</b>&nbsp; ${label}${progress ? ' ' + progress + '%' : ''}`,
+          /(REQUIRES POWER|LIMIT|FULL|OWNED)/.test(label) && !label.includes('['));
+      } else UP.HUD.hidePrompt();
+    }
+    if (show && UP.Coop?.isGuest()) return;
+    if (target?.it && request !== null && request === interactionId(target.it)) target.it.use(P);
+    if (target?.window && held) {
+      P.repairT = (P.repairT || 0) - dt;
+      if (P.repairT <= 0) {
+        P.repairT = 0.42;
+        UP.Machines.repairPlank(target.window, P);
       }
-    } else {
-      G._repairT = 0;
+    } else P.repairT = 0;
+  };
+
+  function pressInteract() {
+    const P = UP.Player, it = targetInteraction(P)?.it;
+    if (it) {
+      if (UP.Coop?.isGuest()) UP.Coop.queueUse(interactionId(it));
+      else it.use(P);
     }
   }
 
@@ -341,13 +374,11 @@ window.UP = window.UP || {};
     initExplosions();
     G.unstuckCd = 0;
     document.addEventListener('keydown', e => {
-      if (e.code === 'KeyF' && (G.state === 'playing' || G.state === 'intermission')) {
+      if (e.code === 'KeyF' && G.isRunning() && !G.localPaused && !UP.Player.dead) {
         G._keyF = true;
-        if (!e.repeat && G._promptTarget && G._promptTarget.use && !G._promptTarget.window) {
-          G._promptTarget.use();
-        }
+        if (!e.repeat) pressInteract();
       }
-      if (e.code === 'KeyK' && !e.repeat && (G.state === 'playing' || G.state === 'intermission')) {
+      if (e.code === 'KeyK' && !e.repeat && G.isRunning() && !G.localPaused) {
         G.tryUnstuck();
       }
     });
@@ -368,8 +399,9 @@ window.UP = window.UP || {};
   /* ---------------- run lifecycle ---------------- */
   G.start = function () {
     if (G._supplyMesh) G._supplyMesh.visible = false;
-    G._supply = G._promptTarget = null;
+    G._supply = null;
     G._keyF = false;
+    G.localPaused = false;
     for (const effect of explosions) { effect.t = 0; effect.mesh.visible = false; }
     UP.Map.resetDynamic();
     UP.Machines.reset();
@@ -483,11 +515,13 @@ window.UP = window.UP || {};
     // systems
     const P = UP.Player;
     P.update(dt);
+    UP.Coop?.updateHost(dt);
+    if (G.state === 'over') return;
     UP.Zombies.update(dt, P, G, UP.Coop?.partner());
     UP.Machines.update(dt, G.time);
     UP.Powerups.update(dt);
     UP.Map.update(dt, G.time);
-    updateInteractions(dt);
+    G.updateInteractions(dt, P, G._keyF, true);
     UP.HUD.update(dt);
     UP.Audio.updateAmbience(dt, G.round);
 

@@ -21,6 +21,7 @@ window.UP = window.UP || {};
   };
 
   const available = new Map();
+  let nextDrop = 0;
   PU.init = function (scene) {
     const powerShape = new T.OctahedronGeometry(0.28, 0);
     const ammoShape = new T.BoxGeometry(0.34, 0.2, 0.24);
@@ -64,15 +65,15 @@ window.UP = window.UP || {};
     return true;
   };
 
-  PU.spawn = function (kind, x, y, z) {
+  PU.spawn = function (kind, x, y, z, quiet = false) {
     const drop = available.get(kind)?.pop();
     if (!drop) return false;
-    Object.assign(drop, { x, y, z, t: kind === 'AMMO' ? 30 : 25 });
+    Object.assign(drop, { x, y, z, t: kind === 'AMMO' ? 30 : 25, id: ++nextDrop });
     drop.g.position.set(x, y, z);
     drop.g.visible = true;
     drop.core.rotation.y = 0;
     PU.drops.push(drop);
-    if (kind !== 'AMMO') UP.Audio.powerupDrop();
+    if (!quiet && kind !== 'AMMO') UP.Audio.powerupDrop();
     return true;
   };
 
@@ -83,8 +84,28 @@ window.UP = window.UP || {};
     available.get(drop.kind).push(drop);
   }
 
-  PU.apply = function (kind) {
-    const P = UP.Player, G = UP.Game;
+  PU.snapshot = () => PU.drops.map(d => [d.id, d.kind, d.x, d.y, d.z, d.t]);
+  PU.syncSnapshot = function (rows) {
+    const active = new Map();
+    for (const row of rows.slice(0, 33)) {
+      if (Array.isArray(row) && row.length === 6 && available.has(row[1]) &&
+          [row[0], ...row.slice(2)].every(Number.isFinite)) active.set(row[0], row);
+    }
+    for (let i = PU.drops.length - 1; i >= 0; i--) {
+      const d = PU.drops[i];
+      if (!active.has(d.id)) { PU.drops.splice(i, 1); release(d); }
+      else {
+        d.t = active.get(d.id)[5];
+        active.delete(d.id);
+      }
+    }
+    for (const [id, kind, x, y, z, t] of active.values()) {
+      if (PU.spawn(kind, x, y, z, true)) Object.assign(PU.drops[PU.drops.length - 1], { id, t });
+    }
+  };
+
+  PU.apply = function (kind, P = UP.Player) {
+    const G = UP.Game;
     UP.Audio.powerupPick(kind);
     switch (kind) {
       case 'INSTA':
@@ -94,10 +115,12 @@ window.UP = window.UP || {};
         break;
       case 'DOUBLE': G.effects.DOUBLE = 30; break;
       case 'MAXAMMO':
-        for (const w of P.slots) if (w) { w.reserve = w.stats.reserve; }
+        for (const recipient of new Set([P, UP.Player, UP.Coop?.partner()])) {
+          if (recipient) for (const w of recipient.slots) if (w) recipient.refill(w);
+        }
         break;
       case 'NUKE':
-        G.nuke();
+        G.nuke(P);
         break;
       case 'HEALTH':
         P.health = P.maxHealth;
@@ -114,31 +137,46 @@ window.UP = window.UP || {};
         P.addPoints(200);
         break;
       case 'AMMO':
-        for (const w of P.slots) if (w) w.reserve = Math.min(w.stats.reserve, w.reserve + Math.ceil(w.stats.mag * 1.5));
+        for (const w of P.slots) if (w) P.refill(w, w.reserve + Math.ceil(w.stats.mag * 1.5));
         UP.Audio.purchase();
         break;
     }
     UP.HUD.refreshPowerupHUD();
   };
 
+  function animate(d, dt, i) {
+    d.core.rotation.y += dt * 2.5;
+    d.g.position.y = d.y + Math.sin(PU.time * 2.2 + i) * 0.14;
+    if (d.label) d.label.lookAt(UP.Player.camera.position);
+    d.g.visible = !(d.t < 5 && Math.sin(PU.time * 10) < 0);
+  }
+
+  PU.animateRemote = function (dt) {
+    PU.time += dt;
+    PU.drops.forEach((d, i) => animate(d, dt, i));
+  };
+
   PU.update = function (dt) {
     PU.time += dt;
     PU.dropCooldown = Math.max(0, PU.dropCooldown - dt);
-    const P = UP.Player;
+    const P = UP.Player, other = UP.Coop?.partner();
+    const players = other ? [P, other] : [P];
     for (let i = PU.drops.length - 1; i >= 0; i--) {
       const d = PU.drops[i];
       d.t -= dt;
-      d.core.rotation.y += dt * 2.5;
-      d.g.position.y = d.y + Math.sin(PU.time * 2.2 + i) * 0.14;
-      if (d.label) { d.label.lookAt(P.camera.position); }
-      const blink = d.t < 5 && Math.sin(PU.time * 10) < 0;
-      d.g.visible = !blink;
-      const dist = Math.hypot(P.pos.x - d.x, P.pos.z - d.z);
-      const pickedUp = dist < 1.6 && Math.abs(P.pos.y - d.y) < 2.2 && !P.dead;
-      if (pickedUp || d.t <= 0) {
+      animate(d, dt, i);
+      let picker = null, best = 1.6;
+      for (const player of players) {
+        const { x, y, z } = player.pos, distance = Math.hypot(x - d.x, z - d.z);
+        if (!player.dead && distance < best && Math.abs(y - d.y) < 2.2) {
+          picker = player;
+          best = distance;
+        }
+      }
+      if (picker || d.t <= 0) {
         PU.drops.splice(i, 1);
         release(d);
-        if (pickedUp) PU.apply(d.kind);
+        if (picker) PU.apply(d.kind, picker);
       }
     }
   };

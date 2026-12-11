@@ -39,6 +39,7 @@ window.UP = window.UP || {};
   const keys = {};
   let mouseDX = 0, mouseDY = 0;
   const inGame = () => UP.Game && (UP.Game.state === 'playing' || UP.Game.state === 'intermission');
+  const hasInput = () => inGame() && !UP.Game.localPaused && !P.dead;
 
   P.clearInput = function () {
     for (const key in keys) delete keys[key];
@@ -111,6 +112,33 @@ window.UP = window.UP || {};
     return P.slots.find(w => w && w.def.id === defId) || null;
   };
 
+  P.syncCoopWeapons = function (rows, selectedId) {
+    let select = -1;
+    rows.slice(0, 2).forEach((row, slot) => {
+      if (!Array.isArray(row)) return;
+      const [name, tier, id, ammoId, mag, reserve] = row;
+      if (!Object.hasOwn(UP.Weapons.DEFS, name) || !Number.isInteger(tier) || tier < 0 || tier > 3 ||
+          ![id, ammoId, mag, reserve].every(Number.isFinite)) return;
+      let w = P.slots[slot];
+      if (w?.roomWeapon !== id) {
+        if (!w || w.def.id !== name || w.tier !== tier) {
+          if (w) removeWeaponModel(w.model);
+          P.slots[slot] = w = makeWeapon(name, tier);
+          w.model.visible = P.cur === slot;
+          if (P.cur === slot) P.reloading = P.burst = 0;
+        }
+        w.roomWeapon = id;
+        w.mag = UP.clamp(mag, 0, w.stats.mag);
+        if (selectedId === id) select = slot;
+      }
+      if (w.roomAmmo !== ammoId) {
+        w.roomAmmo = ammoId;
+        w.reserve = UP.clamp(reserve, 0, w.stats.reserve);
+      }
+    });
+    if (select >= 0 && select !== P.cur) P.switchTo(select, true);
+  };
+
   /* Pack-A-Punch: blocks firing & dips the model for t seconds. */
   P.beginPap = function (t) { P.busy = t; P.burst = 0; P.reloading = 0; };
 
@@ -151,7 +179,7 @@ window.UP = window.UP || {};
 
     document.addEventListener('keydown', e => {
       keys[e.code] = true;
-      if (inGame()) {
+      if (hasInput()) {
         if (e.code === 'KeyR') startReload();
         if (e.code === 'Digit1') P.switchTo(0);
         if (e.code === 'Digit2') P.switchTo(1);
@@ -171,7 +199,7 @@ window.UP = window.UP || {};
     });
     document.addEventListener('keyup', e => { keys[e.code] = false; });
     document.addEventListener('mousedown', e => {
-      if (!inGame() || !document.pointerLockElement) return;
+      if (!hasInput() || !document.pointerLockElement) return;
       if (e.button === 0) { P.fireHeld = true; P.semiLatch = false; }
       if (e.button === 2) P.adsHeld = true;
     });
@@ -180,13 +208,13 @@ window.UP = window.UP || {};
       if (e.button === 2) P.adsHeld = false;
     });
     document.addEventListener('mousemove', e => {
-      if (!document.pointerLockElement || !inGame()) return;
+      if (!document.pointerLockElement || !hasInput()) return;
       const s = 0.0022 * UP.Settings.values.sens * (P.ads > 0.5 ? 0.65 : 1);
       mouseDX += e.movementX * s;
       mouseDY += e.movementY * s;
     });
     document.addEventListener('wheel', () => {
-      if (inGame()) P.switchTo(P.cur === 0 ? 1 : 0);
+      if (hasInput()) P.switchTo(P.cur === 0 ? 1 : 0);
     });
     document.addEventListener('contextmenu', e => e.preventDefault());
   };
@@ -201,6 +229,8 @@ window.UP = window.UP || {};
     P.kills = 0; P.headshots = 0;
     P.staminaMax = 4; P.stamina = 4;
     P.dead = false;
+    P.bleed = P.reviveProgress = 0;
+    P.viewRoot.visible = true;
     P.reloading = 0; P.switching = 0; P.ads = 0; P.fireHeld = false; P.busy = 0;
     P.drinkT = 0; P.burst = 0; P.inspectT = 0;
     if (P.bottle) { P.viewRoot.remove(P.bottle); P.bottle = null; }
@@ -220,16 +250,21 @@ window.UP = window.UP || {};
   P.addPoints = function (n, silent = false) {
     const mult = UP.Game.effects.DOUBLE > 0 ? 2 : 1;
     const earned = n * mult;
-    P.points += earned;
-    P.pointsEarned += earned;
-    if (!silent) UP.HUD.floatPoints(earned);
+    this.points += earned;
+    this.pointsEarned += earned;
+    if (!silent && this === P) UP.HUD.floatPoints(earned);
     return earned;
   };
   P.spend = function (n) {
-    if (P.points < n) return false;
-    P.points -= n;
-    UP.HUD.floatPoints(-n);
+    if (this.points < n) return false;
+    this.points -= n;
+    if (this === P) UP.HUD.floatPoints(-n);
     return true;
+  };
+  P.announce = (message, seconds) => UP.HUD.announce(message, seconds);
+  P.deny = () => { UP.Audio.deny(); UP.HUD.promptDeny(); };
+  P.refill = function (w, limit = w.stats.reserve) {
+    w.reserve = Math.min(w.stats.reserve, limit);
   };
   P.canAfford = n => P.points >= n;
 
@@ -255,9 +290,12 @@ window.UP = window.UP || {};
         UP.Audio.heal();
         UP.Game && UP.Game.powerupBlast && UP.Game.powerupBlast(from);
       } else {
-        P.health = 0;
-        P.dead = true;
-        UP.Game.gameOver();
+        if (UP.Coop?.isHost()) UP.Coop.down(P);
+        else {
+          P.health = 0;
+          P.dead = true;
+          UP.Game.gameOver();
+        }
       }
     }
   };
@@ -306,7 +344,8 @@ window.UP = window.UP || {};
     P.nextShot = P.time + 60 / rpm + (w.def.burst && P.burst === 0 ? 0.19 : 0);
     w.mag--;
 
-    const pellets = w.def.pellets || 1;
+    const guest = UP.Coop?.isGuest();
+    const pellets = guest ? 1 : w.def.pellets || 1;
     const muzzleWorld = w.muzzle.getWorldPosition(new T.Vector3());
 
     for (let i = 0; i < pellets; i++) {
@@ -318,9 +357,9 @@ window.UP = window.UP || {};
       _dir.add(_spreadV).normalize();
       _origin.copy(P.camera.getWorldPosition(new T.Vector3()));
 
-      if (UP.Coop?.isGuest()) {
-        UP.Coop.queueShot(w.def.id, _origin, _dir);
-        tracer(_origin, _spreadV.copy(_dir).multiplyScalar(35).add(_origin));
+      if (guest) {
+        UP.Coop.queueShot(w.roomWeapon, _origin, _dir);
+        if (!w.def.projectile) tracer(_origin, _spreadV.copy(_dir).multiplyScalar(35).add(_origin));
       } else if (w.def.projectile) {
         fireProjectile(w, _origin, _dir, muzzleWorld);
       } else {
@@ -337,17 +376,35 @@ window.UP = window.UP || {};
     UP.Audio.shoot(w.def.sound);
     muzzleFlash(muzzleWorld);
     muzzleAftermath(w, muzzleWorld);
-    if (!UP.Coop?.isGuest()) UP.Zombies.alert(P.pos.x, P.pos.z, 28);
+    if (!guest) UP.Zombies.alert(P.pos.x, P.pos.z, 28);
   };
 
-  P.fireFromPartner = function (origin, dir, id) {
-    const def = UP.Weapons.DEFS[id];
+  const remotePellet = new T.Vector3(), remoteMuzzle = new T.Vector3();
+  P.fireFromPartner = function (origin, dir, w, source) {
+    const def = w.def;
     UP.Audio.shoot(def.sound, origin);
     UP.Zombies.alert(origin.x, origin.z, 28);
-    return castShot(origin, dir, { def, stats: UP.Weapons.stats(def, 0) }, true);
+    if (def.projectile) {
+      remoteMuzzle.copy(origin).addScaledVector(dir, 0.28);
+      fireProjectile(w, origin, dir, remoteMuzzle, source);
+      return;
+    }
+    for (let i = 0; i < (def.pellets || 1); i++) {
+      remotePellet.set(UP.rand(-1, 1), UP.rand(-1, 1), UP.rand(-1, 1)).multiplyScalar(i ? def.spread : 0);
+      castShot(origin, remotePellet.add(dir).normalize(), w, source);
+    }
   };
 
-  function castShot(origin, dir, w, partner = false) {
+  function showHit(source, part, killed) {
+    const awarded = source.addPoints(10, true);
+    if (source !== P) { source.hit(part, killed, awarded); return; }
+    UP.Audio.hitTick(part === 'head');
+    UP.HUD.hitmarker(part === 'head', killed);
+    if (part === 'head' && killed) UP.HUD.headshotPop();
+    UP.HUD.hitPoints(awarded);
+  }
+
+  function castShot(origin, dir, w, source = P) {
     _ray.set(origin, dir);
     _ray.far = 300;
     const targets = UP.Zombies.hitMeshes().concat(UP.Map.raycastStatics);
@@ -363,21 +420,15 @@ window.UP = window.UP || {};
         // damage falloff by range
         const range = w.def.range || 25;
         if (dist > range) dmg *= Math.max(0.35, 1 - (dist - range) / (range * 2));
-        if (!partner && P.perks.dblDmg) dmg *= 1.5;
+        if (source.perks.dblDmg) dmg *= 1.5;
         let headMult = w.def.head;
-        if (!partner && P.perks.deadeye && ud.part === 'head') headMult *= 1.5;
+        if (source.perks.deadeye && ud.part === 'head') headMult *= 1.5;
         const killed = UP.Zombies.damage(z, dmg, ud.part, headMult);
         // feedback & points
-        const awarded = P.addPoints(10, true);
-        if (!partner) {
-          UP.Audio.hitTick(ud.part === 'head');
-          UP.HUD.hitmarker(ud.part === 'head', killed);
-          if (ud.part === 'head' && killed) UP.HUD.headshotPop();
-          UP.HUD.hitPoints(awarded);
-        }
+        showHit(source, ud.part, killed);
         impactFX(h.point, true, ud.part === 'head');
-        if (killed) UP.Game.onZombieKilled(z, ud.part === 'head', false, w);
-        result = { zombie: z, part: ud.part, killed, awarded };
+        if (killed) UP.Game.onZombieKilled(z, ud.part === 'head', false, source);
+        result = { zombie: z, part: ud.part, killed };
         tracer(origin, h.point);
         break;
       } else {
@@ -400,8 +451,7 @@ window.UP = window.UP || {};
   const projectileHits = [];
   const Y_AXIS = new T.Vector3(0, 1, 0);
 
-  function fireProjectile(w, origin, dir, muzzleWorld) {
-    const def = w.def;
+  function takeProjectileMesh(def) {
     if (!projectileModels.has(def.id)) {
       let geometry;
       if (def.rocket || def.fuse) geometry = new T.CylinderGeometry(def.fuse ? 0.094 : 0.05, 0.065, 0.25, 8);
@@ -413,21 +463,24 @@ window.UP = window.UP || {};
     }
     const { geometry, material, spare } = projectileModels.get(def.id);
     const mesh = spare.pop() || new T.Mesh(geometry, material);
+    P.scene.add(mesh);
+    return mesh;
+  }
+
+  function fireProjectile(w, origin, dir, muzzleWorld, source = P) {
+    const def = w.def, mesh = takeProjectileMesh(def);
     mesh.position.copy(muzzleWorld);
     const vel = dir.clone().multiplyScalar(22).add(origin).sub(muzzleWorld).normalize().multiplyScalar(def.projSpeed);
     if (def.fuse) vel.y += 3.65;
     if (def.rocket || def.fuse) mesh.quaternion.setFromUnitVectors(Y_AXIS, vel.clone().normalize());
-    P.scene.add(mesh);
-    projectiles.push({ mesh, weapon: w, def, vel, t: def.fuse || 4,
-      damage: w.stats.dmg * (P.perks.dblDmg ? 1.5 : 1), tier: w.tier });
+    projectiles.push({ mesh, source, def, vel, t: def.fuse || 4,
+      damage: w.stats.dmg * (source.perks.dblDmg ? 1.5 : 1), tier: w.tier });
   }
 
   function projectileHit(p, zombie, part, damage) {
     const killed = UP.Zombies.damage(zombie, damage, part, 1);
-    UP.Audio.hitTick(part === 'head');
-    UP.HUD.hitmarker(part === 'head', killed);
-    UP.HUD.hitPoints(P.addPoints(10, true));
-    if (killed) UP.Game.onZombieKilled(zombie, part === 'head', false, p.weapon);
+    showHit(p.source, part, killed);
+    if (killed) UP.Game.onZombieKilled(zombie, part === 'head', false, p.source);
   }
 
   function arcChain(p, zombie, point) {
@@ -490,7 +543,7 @@ window.UP = window.UP || {};
         projectiles.splice(i, 1);
         releaseProjectile(p);
         if (p.def.splash) {
-          UP.Game.explosion(pos, p.def.splash.r, p.def.splash.dmg * (p.tier >= 1 ? 1.5 : 1), false, p.def.projColor);
+          UP.Game.explosion(pos, p.def.splash.r, p.def.splash.dmg * (p.tier >= 1 ? 1.5 : 1), false, p.def.projColor, p.source);
         }
       }
     }
@@ -499,9 +552,30 @@ window.UP = window.UP || {};
     P.scene.remove(p.mesh);
     projectileModels.get(p.def.id).spare.push(p.mesh);
   }
+  const remoteProjectiles = [];
+  P.coopProjectiles = () => projectiles.slice(0, 32).map(p => [p.def.id, ...p.mesh.position.toArray(), ...p.mesh.quaternion.toArray()]);
+  P.syncCoopProjectiles = function (rows) {
+    for (let i = 0; i < Math.min(rows.length, 32); i++) {
+      const row = rows[i];
+      if (!Array.isArray(row) || row.length !== 8 || !Object.hasOwn(UP.Weapons.DEFS, row[0]) ||
+          !row.slice(1).every(Number.isFinite)) continue;
+      const def = UP.Weapons.DEFS[row[0]];
+      if (remoteProjectiles[i]?.def !== def) {
+        if (remoteProjectiles[i]) releaseProjectile(remoteProjectiles[i]);
+        remoteProjectiles[i] = { def, mesh: takeProjectileMesh(def) };
+      }
+      remoteProjectiles[i].mesh.position.fromArray(row, 1);
+      remoteProjectiles[i].mesh.quaternion.fromArray(row, 4);
+    }
+    while (remoteProjectiles.length > rows.length) {
+      const projectile = remoteProjectiles.pop();
+      if (projectile) releaseProjectile(projectile);
+    }
+  };
   function clearProjectiles() {
     for (const p of projectiles) releaseProjectile(p);
     projectiles.length = 0;
+    P.syncCoopProjectiles([]);
   }
 
   /* ---------------- FX (pooled) ---------------- */
@@ -677,7 +751,9 @@ window.UP = window.UP || {};
   function canMoveTo(x, z, feet, h) {
     const floor = UP.Map.playableFloorAt(x, z, feet + STEP_HEIGHT);
     if (floor === null || boxBlocked(x, z, feet, h)) return false;
-    return floor <= feet || !boxBlocked(x, z, floor, h);
+    // Accessories and railings are obstacles throughout a jump, including
+    // when the player's feet briefly clear their tops.
+    return !boxBlocked(x, z, floor, h);
   }
 
   function collideMove(dt) {
@@ -784,10 +860,12 @@ window.UP = window.UP || {};
     return false;
   }
 
+  P.canStandAt = (x, y, z) => !boxBlocked(x, z, y, STAND_HEIGHT);
+
   /* ---------------- main update ---------------- */
   P.update = function (dt) {
     P.time += dt;
-    const active = inGame();
+    const active = hasInput();
     // mouse look
     P.yaw -= mouseDX;
     P.pitch = UP.clamp(P.pitch - mouseDY, -1.45, 1.45);

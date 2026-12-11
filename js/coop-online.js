@@ -2,8 +2,8 @@
 'use strict';
 (function () {
   const peerScript = new URL('vendor/peerjs.min.js', document.currentScript.src);
-  const peerId = code => 'undead-protocol-v1-' + code;
-  const label = 'undead-protocol-coop-v1';
+  const peerId = code => 'undead-protocol-v2-' + code;
+  const label = 'undead-protocol-coop-v2';
   const serialization = 'raw';
   const iceServers = [{ urls: 'stun:stun.l.google.com:19302' }];
   const handshakeMs = 14000;

@@ -27,11 +27,11 @@ For local play, run `node serve.js` and open `http://127.0.0.1:8642`. To share t
 server on a LAN, set `UP_BIND=0.0.0.0` before starting it and share its LAN address
 and port.
 
-Both players can fight and earn points for the shared run. The host opens
-doors, picks up drops and operates perks and machines. The guest uses the
-starting pistol and rifle with reserve ammo restocked as each round starts.
-The host can continue solo if their partner disconnects. The room's run ends
-when the host dies.
+Both players can fight, earn their own points, open doors, buy gear and use
+machines. The pause menu only pauses your controls. Hold **F** beside a
+downed teammate to revive them. If they bleed out, they spectate until the
+next round. The run ends when neither player can keep fighting. Press **G**
+to ping a location for your teammate.
 
 ## Controls
 
@@ -49,7 +49,8 @@ when the host dies.
 | I | Inspect weapon |
 | 1 / 2 / Q / Wheel | Switch weapon |
 | F | Interact — buy weapons/perks, open doors, use machines, take box weapons |
-| Hold F | Rebuild barricades (+10 points per plank) |
+| Hold F | Revive a teammate or rebuild barricades (+10 points per plank) |
+| G | Ping a location for your teammate |
 | K | Unstuck — teleport to spawn (2 minute cooldown, shown top right) |
 | Esc | Pause |
 

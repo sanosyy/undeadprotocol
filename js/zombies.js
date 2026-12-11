@@ -280,7 +280,8 @@ window.UP = window.UP || {};
 
   Z.update = function (dt, host, game, partner = null) {
     const nav = UP.Navigation;
-    if (Z.alive.length) nav.update(dt, host.pos);
+    const primary = host.dead && partner && !partner.dead ? partner : host;
+    if (Z.alive.length) nav.update(dt, primary.pos);
 
     for (const z of [...Z.alive]) {
       z.stateT += dt;
@@ -309,9 +310,9 @@ window.UP = window.UP || {};
         continue;
       }
 
-      const player = partner && !partner.dead &&
+      const player = primary === host && partner && !partner.dead &&
         UP.dist2(z.x, z.zc, partner.pos.x, partner.pos.z) < UP.dist2(z.x, z.zc, host.pos.x, host.pos.z) &&
-        canReachPlayer(z, partner, 8) ? partner : host;
+        canReachPlayer(z, partner, 8) ? partner : primary;
       const px = player.pos.x, pz = player.pos.z, py = player.pos.y;
       const dx = px - z.x, dz = pz - z.zc;
       const distP = Math.hypot(dx, dz);
@@ -367,8 +368,8 @@ window.UP = window.UP || {};
         paint.eyeLevel.value = 1.2 + Math.sin(z.stateT * 36) * 0.7;
         if (z.stateT > 0.68) {
           Z.explodeZombie(z);
-          game.explosion({ x: z.x, y: z.y + 0.8, z: z.zc }, 4, 65, true);
-          game.onZombieKilled(z, false, true);
+          game.explosion({ x: z.x, y: z.y + 0.8, z: z.zc }, 4, 65, true, 0xffaa44, player);
+          game.onZombieKilled(z, false, true, player);
           continue;
         }
       } else {
@@ -380,7 +381,7 @@ window.UP = window.UP || {};
         } else if (!canReachPlayer(z, player, 0.94)) {
           z.routeT -= dt;
           if (z.routeT <= 0) {
-            z.routeTarget = player === partner ? player.pos : nav.target(z.x, z.y, z.zc, player.pos);
+            z.routeTarget = player === primary ? nav.target(z.x, z.y, z.zc, player.pos) : player.pos;
             z.routeT = UP.rand(0.1, 0.17);
           }
           target = z.routeTarget;

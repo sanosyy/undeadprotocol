@@ -263,8 +263,7 @@ window.UP = window.UP || {};
     if (H.eventT > 0) { H.eventT -= dt; if (H.eventT <= 0) H.el['event-banner'].style.opacity = '0'; }
     // intermission countdown
     if (G.state === 'intermission' && G.intermission > 0) {
-      const advice = UP.Coop?.isGuest() ? '— AMMO RESTOCKS NEXT WAVE' : '— SPEND YOUR POINTS';
-      H.subAnnounce(`NEXT WAVE IN ${Math.ceil(G.intermission)}s ${advice}`, 0.5);
+      H.subAnnounce(`NEXT WAVE IN ${Math.ceil(G.intermission)}s — SPEND YOUR POINTS`, 0.5);
     }
     // powerup timers refresh ~4x/s
     H._puT = (H._puT || 0) - dt;
