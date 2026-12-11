@@ -37,8 +37,9 @@
   function leave() {
     openRequest?.abort();
     openRequest = null;
-    room?.stream.close();
+    const previous = room;
     room = null;
+    previous?.transport.close();
     if (avatar) avatar.visible = false;
     $('coop-lobby').hidden = true;
     $('coop-peer').hidden = true;
@@ -60,6 +61,42 @@
     lobby(message);
   }
 
+  async function openTransport(role, code, signal) {
+    const res = await fetch(url(role === 'host' ? 'host' : 'join', code), {
+      method: 'POST', signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
+    });
+    const data = await res.json().catch(() => null);
+    // Static hosting has no room endpoint. Use the browser-to-browser transport.
+    if (!data && (res.ok || [404, 405, 501].includes(res.status)) && isSecureContext && location.protocol !== 'file:') {
+      return UP.CoopOnline.open(role, code, signal);
+    }
+    if (!data) throw new Error('Could not reach the co-op room service.');
+    if (!res.ok) throw new Error(data.error || 'Could not connect to the room.');
+    let stream = null, handlers, sending = false;
+    return {
+      code: data.room,
+      close() { stream?.close(); },
+      start(listener) {
+        handlers = listener;
+        stream = new EventSource(url('events', data.room, data.key));
+        stream.addEventListener('presence', event => handlers.presence(JSON.parse(event.data).ready === true));
+        stream.addEventListener('frame', event => handlers.frame(JSON.parse(event.data)));
+        stream.addEventListener('closed', () => handlers.closed('The host left the room.'));
+        stream.onerror = () => handlers.closed('The room connection dropped.');
+      },
+      canSend() { return !sending && stream?.readyState === EventSource.OPEN; },
+      send(frame) {
+        sending = true;
+        fetch(url('frame', data.room, data.key), {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(frame), signal: AbortSignal.timeout(3500),
+        }).then(reply => {
+          if (reply.status === 403 || reply.status === 404) handlers.closed('The room session ended.');
+        }).catch(() => {}).finally(() => { sending = false; });
+      },
+    };
+  }
+
   async function connect(role) {
     if (room || openRequest) return;
     const code = $('coop-code').value.trim().toUpperCase();
@@ -71,47 +108,44 @@
     openRequest = request;
     lobby('Connecting…');
     try {
-      const res = await fetch(url(role === 'host' ? 'host' : 'join', code), {
-        method: 'POST', signal: AbortSignal.any([request.signal, AbortSignal.timeout(8000)]),
-      });
-      const data = await res.json().catch(() => null);
-      if (openRequest !== request) return;
-      if (!data) throw new Error('Co-op requires the game server. Solo play is available here.');
-      if (!res.ok) throw new Error(data.error || 'Could not connect to the room.');
-      const stream = new EventSource(url('events', data.room, data.key));
+      const transport = await openTransport(role, code, request.signal);
+      if (openRequest !== request) { transport.close(); return; }
       const current = {
-        role, code: data.room, key: data.key, stream, ready: false, active: false,
+        role, code: transport.code, transport, ready: false, active: false,
         pose: null, lastPose: 0, sentAt: -Infinity, frame: null, shots: [],
         nextShot: 0, hitCount: 0, lastHit: null,
       };
       room = current;
-      stream.addEventListener('presence', event => {
-        if (room !== current) return;
-        current.ready = JSON.parse(event.data).ready === true;
-        if (!current.ready && current.active) {
-          lost('Partner disconnected. Continuing solo.');
-          return;
-        }
-        if (!current.ready) current.frame = null;
-        lobby(current.ready ? role === 'host' ? 'Partner connected. Ready to deploy.' :
-          'Connected. Waiting for the host to deploy.' : 'Share this room code with your friend.');
+      transport.start({
+        presence(ready) {
+          if (room !== current) return;
+          current.ready = ready;
+          if (!ready && current.active) {
+            lost('Partner disconnected. Continuing solo.');
+            return;
+          }
+          if (!ready) current.frame = null;
+          lobby(ready ? role === 'host' ? 'Partner connected. Ready to deploy.' :
+            'Connected. Waiting for the host to deploy.' : 'Share this room code with your friend.');
+        },
+        frame(frame) {
+          if (room !== current || !current.ready) return;
+          if (role === 'host' && current.active) receiveGuest(current, frame);
+          if (role === 'guest' && phases.includes(frame.phase)) {
+            current.frame = frame;
+            readPose(current, frame.pose);
+            if (!current.active) lobby(frame.phase === 'over' ? 'The host ended this run.' : 'Host deployed. Join the fight.');
+          }
+        },
+        closed(message) { if (room === current) lost(message); },
       });
-      stream.addEventListener('frame', event => {
-        if (room !== current || !current.ready) return;
-        const frame = JSON.parse(event.data);
-        if (role === 'host' && current.active) receiveGuest(current, frame);
-        if (role === 'guest' && phases.includes(frame.phase)) {
-          current.frame = frame;
-          readPose(current, frame.pose);
-          if (!current.active) lobby(frame.phase === 'over' ? 'The host ended this run.' : 'Host deployed. Join the fight.');
-        }
-      });
-      stream.addEventListener('closed', () => { if (room === current) lost('The host left the room.'); });
-      stream.onerror = () => { if (room === current) lost('The room connection dropped.'); };
-      lobby(role === 'host' ? 'Share this room code with your friend.' : 'Connecting to your host…');
+      if (room === current && !current.ready) lobby(role === 'host' ? 'Share this room code with your friend.' : 'Connecting to your host…');
     } catch (error) {
-      if (openRequest === request) lobby(error.name === 'TypeError' ?
-        'Co-op requires the game server. Solo play is available here.' : error.message);
+      if (openRequest === request) {
+        if (room) lost('Could not start the room. Try again.');
+        else lobby(location.protocol === 'file:' ? 'Open the website or run node serve.js to play co-op.' :
+          error.name === 'TypeError' ? 'Could not reach co-op. Check your connection and try again.' : error.message);
+      }
     } finally {
       if (openRequest === request) {
         openRequest = null;
@@ -306,16 +340,10 @@
       partner.health = Math.min(100, partner.health + dt * 14);
     }
     updatePartner(current, dt, now);
-    if (now - current.sentAt < 75 || current.sending) return;
+    if (now - current.sentAt < 75 || !current.transport.canSend()) return;
     current.sentAt = now;
-    current.sending = true;
     const frame = current.role === 'host' ? worldFrame(current) : { pose: playerPose(), shots: current.shots.splice(0, 3) };
-    fetch(url('frame', current.code, current.key), {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(frame), signal: AbortSignal.timeout(3500),
-    }).then(res => {
-      if (room === current && (res.status === 403 || res.status === 404)) lost('The room session ended.');
-    }).catch(() => {}).finally(() => { current.sending = false; });
+    current.transport.send(frame);
   }
 
   window.UP.Coop = {

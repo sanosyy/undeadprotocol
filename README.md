@@ -13,15 +13,19 @@ generates the audio and environment textures.
 
 ## Two-player co-op
 
-Run `node serve.js` and open `http://127.0.0.1:8642` in both browsers. Pick
-**2-Player Co-op**, host a room and share its code with your partner. Deploy from
-the host first, then join the run from the guest browser.
+Open [the live game](https://undeadprotocol.pages.dev/) in both browsers.
+Pick **2-Player Co-op**, host a room, and share its code with your partner.
+Deploy from the host first, then deploy from the guest browser.
 
-To play with someone on your local network, set `UP_BIND=0.0.0.0` before
-starting the server and share the host's LAN address and port. For remote
-friends, serve the game and its `/coop` endpoint from the same HTTPS origin,
-using a Node host or a proxy that passes through streaming responses.
-The static Pages deployment supports solo play.
+The live site uses [PeerServer Cloud](https://peerjs.com/server/cloud) for room
+discovery and a direct WebRTC data channel for gameplay. Some VPNs or restrictive
+networks prevent direct connections. A Node deployment with the `/coop` endpoint
+on the same HTTPS origin can relay gameplay in those cases. Proxies must pass
+through streaming responses.
+
+For local play, run `node serve.js` and open `http://127.0.0.1:8642`. To share the
+server on a LAN, set `UP_BIND=0.0.0.0` before starting it and share its LAN address
+and port.
 
 Both players can fight and earn points for the shared run. The host opens
 doors, picks up drops and operates perks and machines. The guest uses the
