@@ -111,48 +111,12 @@ window.UP = window.UP || {};
     return RARITY_ORDER[Math.min(idx, 4)];
   }
 
-  /* ---------------- offscreen weapon icons (loadout UI) ---------------- */
-  let _iconR = null, _iconScene = null, _iconCam = null;
-  const _iconCache = new Map();
+  // Slots in assets/weapon-icons.png, laid out in four columns.
+  const iconSlots = Object.keys(DEFS);
 
-  function iconFor(defId, tier = 0) {
-    const key = defId + ':' + tier;
-    if (_iconCache.has(key)) return _iconCache.get(key);
-    try {
-      if (!_iconR) {
-        _iconR = new T.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
-        _iconR.setSize(190, 76);
-        _iconR.outputEncoding = T.sRGBEncoding;
-        _iconScene = new T.Scene();
-        _iconScene.add(new T.AmbientLight(0xffffff, 0.85));
-        const d1 = new T.DirectionalLight(0xffffff, 1.1); d1.position.set(1, 2, 3); _iconScene.add(d1);
-        const d2 = new T.DirectionalLight(0x99b7ff, 0.45); d2.position.set(-2, -1, -2); _iconScene.add(d2);
-        _iconCam = new T.OrthographicCamera(-1, 1, 1, -1, 0.01, 12);
-      }
-      const def = DEFS[defId];
-      const model = buildModel(def, tier);
-      model.rotation.y = 1.18; // angled profile like Fortnite item icons
-      model.rotation.z = 0.06;
-      model.updateMatrixWorld(true);
-      _iconScene.add(model);
-      const wb = new T.Box3().setFromObject(model);
-      const ws = wb.getSize(new T.Vector3());
-      const wc = wb.getCenter(new T.Vector3());
-      let hw = ws.x / 2 * 1.1 + 0.05, hh = ws.y / 2 * 1.1 + 0.05;
-      const aspect = 190 / 76;
-      if (hw / hh > aspect) hh = hw / aspect; else hw = hh * aspect;
-      _iconCam.left = -hw; _iconCam.right = hw; _iconCam.top = hh; _iconCam.bottom = -hh;
-      _iconCam.position.set(wc.x, wc.y, 4);
-      _iconCam.lookAt(wc.x, wc.y, 0);
-      _iconCam.updateProjectionMatrix();
-      _iconR.render(_iconScene, _iconCam);
-      const url = _iconR.domElement.toDataURL('image/png');
-      _iconScene.remove(model);
-      _iconCache.set(key, url);
-      return url;
-    } catch (e) {
-      return '';
-    }
+  function iconFor(defId) {
+    const index = iconSlots.indexOf(defId);
+    return index < 0 ? '' : (index % 4 * 100 / 3) + '% ' + (Math.floor(index / 4) * 100 / 3) + '%';
   }
 
   window.UP.Weapons = { DEFS, stats, buildModel, boxRoll, PAP_TIERS, PAP_COLORS, PAP_NAMES,

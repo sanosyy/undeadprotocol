@@ -903,6 +903,19 @@ window.UP = window.UP || {};
     if (door.roomId) M.rooms[door.roomId].accessible = true;
   };
 
+  M.syncBarricade = function (w, mask) {
+    w.count = 0;
+    w.planks.forEach((p, i) => {
+      const broken = !(mask & (1 << i));
+      if (!broken) w.count++;
+      if (p.broken === broken) return;
+      p.broken = broken;
+      p.repairT = 0;
+      p.mesh.visible = !broken;
+      p.mesh.position.set(p.homeX, p.homeY, p.homeZ);
+    });
+  };
+
   M.resetDynamic = function () {
     M.doorRevision++;
     for (const d of M.doors) {

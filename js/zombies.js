@@ -58,7 +58,12 @@ window.UP = window.UP || {};
 
   Z.init = function (scene) {
     Z.scene = scene;
-    for (let i = 0; i < 30; i++) Z.pool.push(buildZombie());
+    for (let i = 0; i < 30; i++) {
+      const z = buildZombie();
+      z.slot = i;
+      z.serial = 0;
+      Z.pool.push(z);
+    }
     // spit projectile pool
     for (let i = 0; i < 6; i++) {
       const m = new T.Mesh(new T.SphereGeometry(0.16, 8, 6),
@@ -75,6 +80,7 @@ window.UP = window.UP || {};
   }
 
   function configure(z, typeName, round, lootGlow = false) {
+    z.serial++;
     const cfg = TYPES[typeName] || TYPES.regular;
     z.type = typeName; z.cfg = cfg; z.round = round;
     const hp = hpBase(round) * cfg.hp * (typeName === 'boss' ? Z.bossHpMult : 1);
@@ -160,6 +166,69 @@ window.UP = window.UP || {};
   };
 
   Z.countAlive = function () { return Z.alive.length; };
+
+  Z.snapshot = function () {
+    return Z.alive.map(z => [
+      z.slot, z.serial, z.type, z.x, z.group.position.y, z.zc, z.group.rotation.y,
+      z.group.rotation.x, z.state, z.stateT, z.phase, z.hp, z.maxHp, z.loot, z.flashT > 0,
+    ]);
+  };
+
+  Z.spitSnapshot = function () {
+    return Z.spits.map(s => s.active ? s.mesh.position.toArray() : null);
+  };
+
+  Z.syncSpits = function (rows) {
+    Z.spits.forEach((s, i) => {
+      const point = rows[i];
+      s.active = Array.isArray(point) && point.length === 3 && point.every(Number.isFinite);
+      s.mesh.visible = s.active;
+      if (s.active) s.mesh.position.fromArray(point);
+    });
+  };
+
+  Z.applySnapshot = function (rows, round) {
+    const slots = new Set();
+    for (const row of rows.slice(0, Z.pool.length)) {
+      if (!Array.isArray(row) || row.length !== 15) continue;
+      const [slot, serial, type, x, y, zc, yaw, tilt, state, stateT, phase, hp, maxHp, loot, flash] = row;
+      if (!Number.isInteger(slot) || !Object.hasOwn(TYPES, type) || typeof state !== 'string' ||
+          ![serial, x, y, zc, yaw, tilt, stateT, phase, hp, maxHp].every(Number.isFinite)) continue;
+      const z = Z.pool[slot];
+      if (!z || slots.has(slot)) continue;
+      slots.add(slot);
+      if (!z.active || z.serial !== serial || z.type !== type) {
+        if (z.active) Z.release(z);
+        configure(z, type, round, loot === true);
+        z.serial = serial;
+        z.group.position.set(x, y, zc);
+        z.group.rotation.y = yaw;
+      }
+      z.x = x; z.y = y; z.zc = zc; z.yaw = yaw;
+      z.group.rotation.x = tilt;
+      const moving = z.phase !== phase;
+      z.state = state; z.stateT = stateT; z.phase = phase; z.hp = hp; z.maxHp = maxHp;
+      z.dead = state === 'die';
+      const paint = z.model.paint;
+      if (z.dead) paint.eyeLevel.value = 0;
+      paint.flashColor.value.setHex(flash ? 0xff351b : 0xe99932);
+      paint.flashLevel.value = flash ? 0.45 : z.loot ? 0.18 : 0;
+      if (!z.dead) animateWalk(z, moving);
+    }
+    for (const z of [...Z.alive]) if (!slots.has(z.slot)) Z.release(z);
+    Z.boss = Z.alive.find(z => z.cfg.boss && !z.dead) || null;
+  };
+
+  Z.updateRemote = function (dt) {
+    for (const z of Z.alive) {
+      const p = z.group.position, a = 1 - Math.exp(-dt * 19);
+      p.x = UP.lerp(p.x, z.x, a);
+      p.y = UP.lerp(p.y, z.y, a);
+      p.z = UP.lerp(p.z, z.zc, a);
+      const d = z.yaw - z.group.rotation.y;
+      z.group.rotation.y += Math.atan2(Math.sin(d), Math.cos(d)) * a;
+    }
+  };
   Z.hitMeshes = function () {
     const hits = [];
     for (const z of Z.alive) {
@@ -209,11 +278,9 @@ window.UP = window.UP || {};
       !UP.Map.segmentBlocked(z.x, z.zc, p.x, p.z, z.y + 0.95, p.y + (player.crouch ? 0.65 : 0.95));
   }
 
-  Z.update = function (dt, player, game) {
-    const px = player.pos.x, pz = player.pos.z, py = player.pos.y;
-
+  Z.update = function (dt, host, game, partner = null) {
     const nav = UP.Navigation;
-    if (Z.alive.length) nav.update(dt, player.pos);
+    if (Z.alive.length) nav.update(dt, host.pos);
 
     for (const z of [...Z.alive]) {
       z.stateT += dt;
@@ -242,6 +309,10 @@ window.UP = window.UP || {};
         continue;
       }
 
+      const player = partner && !partner.dead &&
+        UP.dist2(z.x, z.zc, partner.pos.x, partner.pos.z) < UP.dist2(z.x, z.zc, host.pos.x, host.pos.z) &&
+        canReachPlayer(z, partner, 8) ? partner : host;
+      const px = player.pos.x, pz = player.pos.z, py = player.pos.y;
       const dx = px - z.x, dz = pz - z.zc;
       const distP = Math.hypot(dx, dz);
       let target = null, speed = z.speed * (z.enrageT > 0 ? 1.12 : 1);
@@ -309,7 +380,7 @@ window.UP = window.UP || {};
         } else if (!canReachPlayer(z, player, 0.94)) {
           z.routeT -= dt;
           if (z.routeT <= 0) {
-            z.routeTarget = nav.target(z.x, z.y, z.zc, player.pos);
+            z.routeTarget = player === partner ? player.pos : nav.target(z.x, z.y, z.zc, player.pos);
             z.routeT = UP.rand(0.1, 0.17);
           }
           target = z.routeTarget;
@@ -388,14 +459,19 @@ window.UP = window.UP || {};
       p.x += s.vx * dt;
       p.y += s.vy * dt;
       p.z += s.vz * dt;
-      const dpx = p.x - px, dpz = p.z - pz, dpy = p.y - (py + 1.2);
       if (s.t <= 0 || p.y < UP.Map.floorHeightAt(p.x, p.z, p.y - 1.3) ||
           UP.Map.segmentBlocked(x, z, p.x, p.z, y, p.y)) {
         s.active = false; s.mesh.visible = false;
-      } else if (dpx * dpx + dpz * dpz + dpy * dpy < 0.9 &&
-          !UP.Map.segmentBlocked(p.x, p.z, px, pz, p.y, py + 1.2)) {
-        player.damage(20, { x: p.x, z: p.z });
-        s.active = false; s.mesh.visible = false;
+        continue;
+      }
+      for (const player of partner ? [host, partner] : [host]) {
+        const { x: px, y: py, z: pz } = player.pos;
+        if (!player.dead && Math.hypot(p.x - px, p.z - pz, p.y - (py + 1.2)) < 0.95 &&
+            !UP.Map.segmentBlocked(p.x, p.z, px, pz, p.y, py + 1.2)) {
+          player.damage(20, { x: p.x, z: p.z });
+          s.active = false; s.mesh.visible = false;
+          break;
+        }
       }
     }
   };

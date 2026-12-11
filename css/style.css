@@ -143,7 +143,8 @@ body { font-family:'Segoe UI', Arial, sans-serif; color:#d8dee6; user-select:non
   box-shadow:0 0 14px rgba(255,255,255,.22), 0 3px 10px rgba(0,0,0,.55); }
 .lo-slot.empty { width:120px; background:rgba(8,10,14,.45) !important;
   border:1px dashed rgba(255,255,255,.18); box-shadow:none; }
-.lo-icon { height:42px; max-width:158px; object-fit:contain;
+.lo-icon { width:105px; height:42px; background:url('../assets/weapon-icons.png') no-repeat;
+  background-size:400% 400%;
   filter:drop-shadow(0 2px 3px rgba(0,0,0,.75)); }
 .lo-key { position:absolute; top:3px; left:7px; font-size:11px; font-weight:700;
   color:rgba(255,255,255,.85); text-shadow:0 1px 2px #000; }
@@ -230,3 +231,11 @@ body.insta #crosshair .ch { background:#ff8888; }
 
 /* small screens */
 @media (max-width:900px) { .set-grid { grid-template-columns:220px 220px; } }
+/* Co-op lobby */
+#coop-lobby { margin: 16px auto; max-width: 460px; padding: 14px; background: rgba(12, 22, 28, .94); border: 1px solid #44636a; }
+#coop-status { margin: 0 0 8px; color: #d4e7e9; font-size: .875rem; }
+.coop-actions { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.coop-actions .mbtn { min-width: 0; padding: 8px 12px; font-size: .75rem; }
+#coop-code { width: 8.6rem; padding: 8px; font: inherit; color: #eef6f6; background: #0b151a; border: 1px solid #678087; text-transform: uppercase; }
+#coop-room { color: #7fe5e4; font-size: 1.05rem; letter-spacing: .14em; user-select: all; }
+#coop-peer { color: #7fe5e4; }

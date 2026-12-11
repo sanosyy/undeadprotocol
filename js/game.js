@@ -77,10 +77,13 @@ window.UP = window.UP || {};
       }
     }
     if (hurtPlayer) {
-      const y = P.pos.y + 0.9;
-      const d = Math.hypot(P.pos.x - pos.x, y - pos.y, P.pos.z - pos.z);
-      if (d < radius && !UP.Map.segmentBlocked(pos.x, pos.z, P.pos.x, P.pos.z, pos.y, y)) {
-        P.damage(Math.min(30, dmg * 0.25 * (1 - d / radius)), pos);
+      const partner = UP.Coop?.partner();
+      for (const target of partner ? [P, partner] : [P]) {
+        const y = target.pos.y + 0.9;
+        const d = Math.hypot(target.pos.x - pos.x, y - pos.y, target.pos.z - pos.z);
+        if (d < radius && !UP.Map.segmentBlocked(pos.x, pos.z, target.pos.x, target.pos.z, pos.y, y)) {
+          target.damage(Math.min(30, dmg * 0.25 * (1 - d / radius)), pos);
+        }
       }
     }
   };
@@ -259,18 +262,18 @@ window.UP = window.UP || {};
 
   function spawnSupplyCrate() {
     const P = UP.Player;
-    if (G._supply) { UP.Main.scene.remove(G._supply.group); G._supply = null; }
-    const g = new T.Group();
-    const box = new T.Mesh(new T.BoxGeometry(0.8, 0.6, 0.6),
-      new T.MeshStandardMaterial({ color: 0x3a4a35, emissive: 0x1a2a15, emissiveIntensity: 0.5, roughness: 0.8 }));
-    box.position.y = 0.3;
-    g.add(box);
-    const light = new T.PointLight(0x9aff5a, 0.9, 5, 2);
-    light.position.y = 0.8;
-    g.add(light);
+    if (!G._supplyMesh) {
+      G._supplyMesh = new T.Mesh(new T.BoxGeometry(0.8, 0.6, 0.6),
+        new T.MeshStandardMaterial({ color: 0x3a4a35, emissive: 0x41622b, emissiveIntensity: 0.7, roughness: 0.8 }));
+      UP.Main.scene.add(G._supplyMesh);
+    }
+    const g = G._supplyMesh;
+    g.visible = true;
     const fwd = new T.Vector3(); UP.Main.camera.getWorldDirection(fwd);
-    g.position.set(P.pos.x + fwd.x * 1.8, UP.Map.floorHeightAt(P.pos.x + fwd.x * 1.8, P.pos.z + fwd.z * 1.8, P.pos.y + 1), P.pos.z + fwd.z * 1.8);
-    UP.Main.scene.add(g);
+    const x = P.pos.x + fwd.x * 1.8, z = P.pos.z + fwd.z * 1.8;
+    if (UP.Map.hasPlayableFloor(x, z, P.pos.y, 0.45) && !UP.Map.segmentBlocked(P.pos.x, P.pos.z, x, z, P.pos.y + 0.5, P.pos.y + 0.5)) {
+      g.position.set(x, UP.Map.floorHeightAt(x, z, P.pos.y, 0.45) + 0.3, z);
+    } else g.position.copy(P.pos).add(new T.Vector3(0, 0.3, 0));
     G._supply = {
       group: g,
       interactable: {
@@ -281,7 +284,7 @@ window.UP = window.UP || {};
           for (const w of P2.slots) if (w) w.reserve = w.stats.reserve;
           UP.Audio.purchase();
           UP.HUD.announce('AMMO REPLENISHED', 1.4);
-          UP.Main.scene.remove(g);
+          g.visible = false;
           G._supply = null;
         },
       },
@@ -366,6 +369,9 @@ window.UP = window.UP || {};
 
   /* ---------------- run lifecycle ---------------- */
   G.start = function () {
+    if (G._supplyMesh) G._supplyMesh.visible = false;
+    G._supply = G._promptTarget = null;
+    G._keyF = false;
     for (const effect of explosions) { effect.t = 0; effect.mesh.visible = false; }
     UP.Map.resetDynamic();
     UP.Machines.reset();
@@ -399,7 +405,7 @@ window.UP = window.UP || {};
       round: G.round, kills: P.kills, points: P.pointsEarned,
       headshots: P.headshots, time: G.time - G.startTime,
     };
-    const improved = UP.Settings.saveBest({
+    const improved = !UP.Coop?.isActive() && UP.Settings.saveBest({
       round: stats.round, kills: stats.kills, points: stats.points,
       headshots: stats.headshots, time: Math.floor(stats.time),
     });
@@ -424,6 +430,10 @@ window.UP = window.UP || {};
   /* ---------------- main update ---------------- */
   G.update = function (dt) {
     if (G.state === 'menu' || G.state === 'over' || G.state === 'paused') return;
+    if (UP.Coop?.isGuest()) {
+      UP.Coop.updateGuest(dt);
+      return;
+    }
     G.time += dt;
 
     // timeouts
@@ -475,7 +485,7 @@ window.UP = window.UP || {};
     // systems
     const P = UP.Player;
     P.update(dt);
-    UP.Zombies.update(dt, P, G);
+    UP.Zombies.update(dt, P, G, UP.Coop?.partner());
     UP.Machines.update(dt, G.time);
     UP.Powerups.update(dt);
     UP.Map.update(dt, G.time);

@@ -17,11 +17,37 @@ window.UP = window.UP || {};
   };
 
   const PU = {
-    scene: null, drops: [],
-    lastDropT: 0, time: 0, dropCooldown: 0,
+    drops: [], time: 0, dropCooldown: 0,
   };
 
-  PU.init = function (scene) { PU.scene = scene; };
+  const available = new Map();
+  PU.init = function (scene) {
+    const powerShape = new T.OctahedronGeometry(0.28, 0);
+    const ammoShape = new T.BoxGeometry(0.34, 0.2, 0.24);
+    const labelShape = new T.PlaneGeometry(0.66, 0.33);
+    for (const [kind, info] of Object.entries(KINDS)) {
+      const ammo = kind === 'AMMO';
+      const finish = new T.MeshStandardMaterial({ color: ammo ? 0x4a5a3a : info.color,
+        emissive: ammo ? 0x486632 : info.color, emissiveIntensity: ammo ? 0.58 : 1.4, roughness: 0.48 });
+      const labelFinish = ammo ? null : new T.MeshBasicMaterial({
+        map: UP.Tex.text(info.label, { size: 44, color: '#fff', bg: null, glow: '#' + new T.Color(info.color).getHexString() }),
+        transparent: true, depthWrite: false,
+      });
+      const spare = [];
+      for (let i = 0; i < (ammo ? 12 : 3); i++) {
+        const g = new T.Group();
+        const core = new T.Mesh(ammo ? ammoShape : powerShape, finish);
+        core.position.y = ammo ? 0.35 : 0.50;
+        g.add(core);
+        const label = labelFinish ? new T.Mesh(labelShape, labelFinish) : null;
+        if (label) { label.position.y = 1.05; g.add(label); }
+        g.visible = false;
+        scene.add(g);
+        spare.push({ kind, g, core, label, t: 0, x: 0, y: 0, z: 0 });
+      }
+      available.set(kind, spare);
+    }
+  };
 
   /* Weighted random roll for kill drops. */
   PU.rollTable = [
@@ -33,44 +59,29 @@ window.UP = window.UP || {};
     if (PU.dropCooldown > 0) return false;
     if (PU.drops.length >= 2) return false;
     const kind = UP.weightedChoice(PU.rollTable);
-    PU.spawn(kind, x, y + 1.1, z);
+    if (!PU.spawn(kind, x, y + 1.1, z)) return false;
     PU.dropCooldown = 14; // fairness pacing
     return true;
   };
 
   PU.spawn = function (kind, x, y, z) {
-    const info = KINDS[kind];
-    const g = new T.Group();
-    const core = new T.Mesh(new T.OctahedronGeometry(0.28, 0),
-      new T.MeshStandardMaterial({ color: info.color, emissive: info.color, emissiveIntensity: 1.4, roughness: 0.3 }));
-    core.position.y = 0.5;
-    g.add(core);
-    const label = new T.Mesh(new T.PlaneGeometry(0.66, 0.33),
-      new T.MeshBasicMaterial({ map: UP.Tex.text(info.label, { size: 44, color: '#fff', bg: null, glow: info.color }), transparent: true, depthWrite: false }));
-    label.position.y = 1.05;
-    g.add(label);
-    const light = new T.PointLight(info.color, 0.8, 4.5, 2);
-    light.position.y = 0.5;
-    g.add(light);
-    g.position.set(x, y, z);
-    PU.scene.add(g);
-    PU.drops.push({ kind, g, core, label, t: 25, x, y, z });
-    UP.Audio.powerupDrop();
+    const drop = available.get(kind)?.pop();
+    if (!drop) return false;
+    Object.assign(drop, { x, y, z, t: kind === 'AMMO' ? 30 : 25 });
+    drop.g.position.set(x, y, z);
+    drop.g.visible = true;
+    drop.core.rotation.y = 0;
+    PU.drops.push(drop);
+    if (kind !== 'AMMO') UP.Audio.powerupDrop();
+    return true;
   };
 
-  PU.spawnAmmo = function (x, y, z) {
-    const g = new T.Group();
-    const box = new T.Mesh(new T.BoxGeometry(0.34, 0.2, 0.24),
-      new T.MeshStandardMaterial({ color: 0x4a5a3a, emissive: 0x2a3a1a, emissiveIntensity: 0.6, roughness: 0.7 }));
-    box.position.y = 0.35;
-    g.add(box);
-    const light = new T.PointLight(0x9aff5a, 0.5, 3, 2);
-    light.position.y = 0.4;
-    g.add(light);
-    g.position.set(x, y, z);
-    PU.scene.add(g);
-    PU.drops.push({ kind: 'AMMO', g, core: box, label: null, t: 30, x, y, z });
-  };
+  PU.spawnAmmo = (x, y, z) => PU.spawn('AMMO', x, y, z);
+
+  function release(drop) {
+    drop.g.visible = false;
+    available.get(drop.kind).push(drop);
+  }
 
   PU.apply = function (kind) {
     const P = UP.Player, G = UP.Game;
@@ -123,22 +134,19 @@ window.UP = window.UP || {};
       const blink = d.t < 5 && Math.sin(PU.time * 10) < 0;
       d.g.visible = !blink;
       const dist = Math.hypot(P.pos.x - d.x, P.pos.z - d.z);
-      if (dist < 1.6 && Math.abs(P.pos.y - d.y) < 2.2 && !P.dead) {
-        PU.apply(d.kind);
-        PU.scene.remove(d.g);
+      const pickedUp = dist < 1.6 && Math.abs(P.pos.y - d.y) < 2.2 && !P.dead;
+      if (pickedUp || d.t <= 0) {
         PU.drops.splice(i, 1);
-        continue;
-      }
-      if (d.t <= 0) {
-        PU.scene.remove(d.g);
-        PU.drops.splice(i, 1);
+        release(d);
+        if (pickedUp) PU.apply(d.kind);
       }
     }
   };
 
   PU.clear = function () {
-    for (const d of PU.drops) PU.scene.remove(d.g);
+    for (const d of PU.drops) release(d);
     PU.drops.length = 0;
+    PU.dropCooldown = 0;
     document.body.classList.remove('insta');
   };
 

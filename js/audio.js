@@ -23,22 +23,28 @@ window.UP = window.UP || {};
         const d = A.noiseBuf.getChannelData(0);
         for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
         A.applyVolumes();
-      } catch (e) { console.warn('Audio unavailable:', e); }
+      } catch (e) {
+        A.ctx?.close().catch(() => {});
+        A.ctx = A.master = A.sfx = A.music = A.noiseBuf = null;
+        console.warn('Audio unavailable:', e);
+      }
     },
-    resume() { if (A.ctx && A.ctx.state === 'suspended') A.ctx.resume(); },
+    resume() { if (A.ctx?.state === 'suspended') A.ctx.resume().catch(() => {}); },
     ok() { return !!A.ctx; },
     now() { return A.ctx.currentTime; },
     applyVolumes() {
       const s = UP.Settings.values;
-      if (!A.ctx) return;
+      if (!A.ctx || !A.master) return;
       A.master.gain.value = s.master;
       A.sfx.gain.value = s.sfx;
       A.music.gain.value = s.music;
     },
 
-    /* Spatial panner. Returns {input, connect()} or a passthrough. */
-    _spatial(pos, bus) {
-      if (!pos) return bus;
+    _connectVoice(output, pos, bus) {
+      if (!pos) {
+        output.connect(bus);
+        return () => output.disconnect();
+      }
       const p = A.ctx.createPanner();
       p.panningModel = 'equalpower';
       p.distanceModel = 'exponential';
@@ -46,19 +52,17 @@ window.UP = window.UP || {};
       if (p.positionX) { p.positionX.value = pos.x; p.positionY.value = pos.y; p.positionZ.value = pos.z; }
       else p.setPosition(pos.x, pos.y, pos.z);
       p.connect(bus);
-      return p;
+      output.connect(p);
+      return () => { output.disconnect(); p.disconnect(); };
     },
     updateListener(pos, fwd) {
-      if (!A.ctx) return;
+      if (A.ctx?.state !== 'running') return;
       const l = A.ctx.listener;
-      const t = A.now();
       try {
         if (l.positionX) {
-          l.positionX.linearRampToValueAtTime(pos.x, t); l.positionY.linearRampToValueAtTime(pos.y, t);
-          l.positionZ.linearRampToValueAtTime(pos.z, t);
+          l.positionX.value = pos.x; l.positionY.value = pos.y; l.positionZ.value = pos.z;
           if (l.forwardX) {
-            l.forwardX.linearRampToValueAtTime(fwd.x, t); l.forwardY.linearRampToValueAtTime(fwd.y, t);
-            l.forwardZ.linearRampToValueAtTime(fwd.z, t);
+            l.forwardX.value = fwd.x; l.forwardY.value = fwd.y; l.forwardZ.value = fwd.z;
             l.upX && (l.upX.value = 0, l.upY.value = 1, l.upZ.value = 0);
           }
         } else {
@@ -71,7 +75,7 @@ window.UP = window.UP || {};
     /* ---------------- primitives ---------------- */
     noise({ dur = 0.1, freq = 1200, q = 1, type = 'lowpass', gain = 0.5,
              pos = null, attack = 0.002, rate = 1, delay = 0, slide = 0, music = false }) {
-      if (!A.ctx) return;
+      if (A.ctx?.state !== 'running') return;
       const t0 = A.now() + delay;
       const src = A.ctx.createBufferSource();
       src.buffer = A.noiseBuf; src.playbackRate.value = rate;
@@ -84,12 +88,13 @@ window.UP = window.UP || {};
       g.gain.exponentialRampToValueAtTime(gain, t0 + attack);
       g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
       src.connect(f); f.connect(g);
-      g.connect(A._spatial(pos, music ? A.music : A.sfx));
+      const disconnect = A._connectVoice(g, pos, music ? A.music : A.sfx);
+      src.onended = () => { src.disconnect(); f.disconnect(); disconnect(); };
       src.start(t0, Math.random() * 1.5); src.stop(t0 + dur + 0.05);
     },
     tone({ freq = 440, end = 0, dur = 0.2, type = 'sine', gain = 0.3,
            pos = null, attack = 0.004, delay = 0, music = false, detune = 0 }) {
-      if (!A.ctx) return;
+      if (A.ctx?.state !== 'running') return;
       const t0 = A.now() + delay;
       const o = A.ctx.createOscillator();
       o.type = type; o.frequency.setValueAtTime(freq, t0);
@@ -100,12 +105,13 @@ window.UP = window.UP || {};
       g.gain.exponentialRampToValueAtTime(gain, t0 + attack);
       g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
       o.connect(g);
-      g.connect(A._spatial(pos, music ? A.music : A.sfx));
+      const disconnect = A._connectVoice(g, pos, music ? A.music : A.sfx);
+      o.onended = () => { o.disconnect(); disconnect(); };
       o.start(t0); o.stop(t0 + dur + 0.05);
     },
 
     /* ---------------- weapons ---------------- */
-    shoot(kind) {
+    shoot(kind, pos = null) {
       if (!A.ctx) return;
       const P = {
         pistol:  { f: 2400, d: 0.14, g: 0.55, th: 0.25, rate: 1.4 },
@@ -124,10 +130,10 @@ window.UP = window.UP || {};
         A.noise({ dur: 0.08, freq: 5000, type: 'highpass', gain: 0.12 });
         return;
       }
-      A.noise({ dur: P.d, freq: P.f, gain: P.g, rate: P.rate, q: 0.8 });
-      A.noise({ dur: P.d * 2.2, freq: 350, gain: P.g * 0.4, rate: 0.8 });
-      A.tone({ freq: 120, end: 45, dur: P.th * 0.5, type: 'triangle', gain: P.th });
-      A.noise({ dur: 0.03, freq: 6000, type: 'highpass', gain: 0.12 }); // mech action
+      A.noise({ dur: P.d, freq: P.f, gain: P.g, rate: P.rate, q: 0.8, pos });
+      A.noise({ dur: P.d * 2.2, freq: 350, gain: P.g * 0.4, rate: 0.8, pos });
+      A.tone({ freq: 120, end: 45, dur: P.th * 0.5, type: 'triangle', gain: P.th, pos });
+      A.noise({ dur: 0.03, freq: 6000, type: 'highpass', gain: 0.12, pos }); // mech action
     },
     dry() { A.noise({ dur: 0.04, freq: 3200, type: 'highpass', gain: 0.2 }); },
     reload(kind) {
@@ -145,9 +151,8 @@ window.UP = window.UP || {};
        breath noise layer. This is what makes it read as a VOICE instead
        of a raw sawtooth buzz. */
     _zVoice({ pos, f0 = 80, dur = 1.2, gain = 0.45, dip = 0.85, end = 0.55, breath = 0.05 }) {
-      if (!A.ctx || A._groans >= 4) return;
+      if (A.ctx?.state !== 'running' || A._groans >= 4) return;
       A._groans++;
-      setTimeout(() => A._groans--, dur * 1000 + 150);
       const t0 = A.now();
       const env = A.ctx.createGain();
       env.gain.setValueAtTime(0.0001, t0);
@@ -158,7 +163,9 @@ window.UP = window.UP || {};
       formant.type = 'bandpass'; formant.frequency.value = 240 + Math.random() * 120; formant.Q.value = 1.4;
       const lp = A.ctx.createBiquadFilter();
       lp.type = 'lowpass'; lp.frequency.value = 850;
-      env.connect(formant); formant.connect(lp); lp.connect(A._spatial(pos, A.sfx));
+      env.connect(formant); formant.connect(lp);
+      const disconnect = A._connectVoice(lp, pos, A.sfx);
+      let remaining = 3;
       // vocal cords: three detuned saws, pitch contour dips then falls
       for (const [det, lvl] of [[-9, 0.32], [6, 0.32], [0, 0.5]]) {
         const o = A.ctx.createOscillator();
@@ -171,6 +178,10 @@ window.UP = window.UP || {};
         const og = A.ctx.createGain();
         og.gain.value = lvl;
         o.connect(og); og.connect(env);
+        o.onended = () => {
+          o.disconnect(); og.disconnect();
+          if (--remaining === 0) { env.disconnect(); formant.disconnect(); disconnect(); A._groans--; }
+        };
         o.start(t0); o.stop(t0 + dur + 0.05);
       }
       if (breath > 0) {
@@ -203,6 +214,7 @@ window.UP = window.UP || {};
       for (let i = 0; i < 5; i++) A.noise({ dur: 0.04, freq: 1800 + Math.random() * 2500, type: 'highpass', gain: 0.1, pos, delay: 0.1 + Math.random() * 0.4 });
     },
     bossRoar(pos) {
+      if (A.ctx?.state !== 'running') return;
       // a proper monster: distorted growl chord + rumble + shriek tail
       const t0 = A.now();
       const shaper = A.ctx.createWaveShaper();
@@ -219,7 +231,8 @@ window.UP = window.UP || {};
       formant.frequency.exponentialRampToValueAtTime(150, t0 + 1.6); formant.Q.value = 1.2;
       const lp = A.ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1200;
       shaper.connect(formant); formant.connect(lp); lp.connect(env);
-      env.connect(A._spatial(pos, A.sfx));
+      const disconnect = A._connectVoice(env, pos, A.sfx);
+      let remaining = 3;
       for (const [f0, det] of [[46, 0], [61, 8], [38, -10]]) {
         const o = A.ctx.createOscillator(); o.type = 'sawtooth';
         o.frequency.setValueAtTime(f0 * 1.25, t0);
@@ -227,6 +240,10 @@ window.UP = window.UP || {};
         o.frequency.exponentialRampToValueAtTime(f0 * 0.72, t0 + 1.7);
         o.detune.value = det * 12;
         o.connect(shaper);
+        o.onended = () => {
+          o.disconnect();
+          if (--remaining === 0) { shaper.disconnect(); formant.disconnect(); lp.disconnect(); disconnect(); }
+        };
         o.start(t0); o.stop(t0 + 1.85);
       }
       A.noise({ dur: 1.5, freq: 260, gain: 0.5, rate: 0.4, pos });
@@ -327,13 +344,14 @@ window.UP = window.UP || {};
       d1.connect(dg); d2.connect(dg); dg.connect(A.music);
       d1.start(t0); d2.start(t0);
       // scheduled distant moans
-      A._amb = { wind, lfo, d1, d2, moanTimer: 6 };
+      A._amb = { wind, lfo, d1, d2, nodes: [wind, wf, wg, lfo, lg, d1, d2, dg], moanTimer: 6 };
     },
     stopAmbience() {
       if (!A._amb) return;
       try {
         A._amb.wind.stop(); A._amb.lfo.stop(); A._amb.d1.stop(); A._amb.d2.stop();
       } catch (e) {}
+      for (const node of A._amb.nodes) node.disconnect();
       A._amb = null;
     },
     /* called each frame with dt: distant sounds + tension by round */

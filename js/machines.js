@@ -167,6 +167,11 @@ window.UP = window.UP || {};
     Object.assign(collider, { x1: x - dx, x2: x + dx, y1: y, y2: y + 0.74, z1: z - dz, z2: z + dz });
   }
 
+  MAC.syncBox = function (index, angle) {
+    if (BOX_SPOTS[index] && MAC.box.spotIdx !== index) setBoxSpot(index);
+    MAC.box.lid.rotation.x = angle;
+  };
+
   function buildMysteryBox() {
     const model = UP.Equipment.buildReward('cache', 0x55cabb);
     const g = model.root, lid = model.parts.lid;

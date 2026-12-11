@@ -135,6 +135,7 @@
     if (dt > 0.05) dt = 0.05; // avoid huge steps after tab switch
     try {
       UP.Game.update(dt);
+      UP.Coop.update(dt);
       // menu idle drift
       if (UP.Game.state === 'menu') {
         UP.Player.yaw += dt * 0.05;
@@ -192,14 +193,28 @@
 
   let settingsReturn = 'main-menu';
 
+  function pauseForInput() {
+    UP.Player.clearInput();
+    const game = UP.Game;
+    if (game.state !== 'playing' && game.state !== 'intermission') return;
+    game._pausedFrom = game.state;
+    game.state = 'paused';
+    showMenu('pause-menu');
+  }
+
   function bindMenus() {
     const G = UP.Game;
-    $('btn-play').addEventListener('click', () => {
+    function startRun() {
       UP.Audio.init(); UP.Audio.resume();
       hideMenus();
       UP.HUD.show(true);
       G.start();
       lockPointer();
+    }
+    UP.Coop.bind(startRun);
+    $('btn-play').addEventListener('click', () => {
+      UP.Coop.leave();
+      startRun();
     });
     $('btn-settings').addEventListener('click', () => {
       settingsReturn = 'main-menu';
@@ -227,14 +242,11 @@
       UP.Audio.ui();
     });
     $('btn-restart').addEventListener('click', () => {
-      UP.Audio.ui();
-      hideMenus();
-      UP.HUD.show(true);
-      UP.HUD.show(true);
-      G.start();
-      lockPointer();
+      UP.Coop.leave();
+      startRun();
     });
     $('btn-quit').addEventListener('click', () => {
+      UP.Coop.leave();
       UP.Audio.ui();
       UP.Audio.stopAmbience();
       G.state = 'menu';
@@ -246,13 +258,11 @@
     });
 
     $('btn-again').addEventListener('click', () => {
-      UP.Audio.init(); UP.Audio.resume(); UP.Audio.ui();
-      hideMenus();
-      UP.HUD.show(true);
-      G.start();
-      lockPointer();
+      UP.Coop.leave();
+      startRun();
     });
     $('btn-gomenu').addEventListener('click', () => {
+      UP.Coop.leave();
       UP.Audio.ui();
       G.state = 'menu';
       refreshBestStats();
@@ -267,12 +277,11 @@
           G.state = G._pausedFrom || 'playing';
           hideMenus();
         }
-      } else if (G.state === 'playing' || G.state === 'intermission') {
-        G._pausedFrom = G.state;
-        G.state = 'paused';
-        showMenu('pause-menu');
-      }
+      } else pauseForInput();
     });
+    document.addEventListener('pointerlockerror', pauseForInput);
+    window.addEventListener('blur', pauseForInput);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) pauseForInput(); });
 
     // click on canvas resumes from pause OR re-locks if lock was lost
     $('c').addEventListener('click', () => {
@@ -282,7 +291,12 @@
 
   function lockPointer() {
     const canvas = $('c');
-    try { canvas.requestPointerLock()?.catch(() => {}); } catch (e) {}
+    if (document.pointerLockElement === canvas && UP.Game.state === 'paused') {
+      UP.Game.state = UP.Game._pausedFrom || 'playing';
+      hideMenus();
+      return;
+    }
+    try { canvas.requestPointerLock()?.catch(pauseForInput); } catch (e) { pauseForInput(); }
   }
 
   /* ---------------- settings panel ---------------- */

@@ -168,11 +168,11 @@ window.UP = window.UP || {};
       }
       const rar = UP.Weapons.rarity(w.def, w.tier);
       const hex = UP.Weapons.RARITY_HEX[rar];
-      const icon = UP.Weapons.iconFor(w.def.id, w.tier);
+      const icon = UP.Weapons.iconFor(w.def.id);
       html += `<div class="lo-slot" data-slot="${i}"` +
         ` style="background:linear-gradient(180deg, ${hex}d8 0%, ${hex}55 34%, rgba(10,12,16,.94) 92%)">` +
         `<span class="lo-key">${i + 1}</span>` +
-        (icon ? `<img class="lo-icon" src="${icon}" draggable="false">` : '') +
+        (icon ? `<span class="lo-icon" style="background-position:${icon}" aria-hidden="true"></span>` : '') +
         `<span class="lo-count" id="lo-ammo-${i}">${w.mag}</span>` +
         `<span class="lo-name">${w.stats.name}</span></div>`;
     }
@@ -182,7 +182,7 @@ window.UP = window.UP || {};
 
   H._loadoutSignature = function () {
     const P = UP.Player;
-    return P.slots.map(w => w ? w.def.id + ':' + w.tier : '-').join('|') + '#' + P.cur;
+    return P.slots.map(w => w ? w.def.id + ':' + w.tier : '-').join('|');
   };
 
   /* ---------------- per-frame ---------------- */
@@ -263,7 +263,8 @@ window.UP = window.UP || {};
     if (H.eventT > 0) { H.eventT -= dt; if (H.eventT <= 0) H.el['event-banner'].style.opacity = '0'; }
     // intermission countdown
     if (G.state === 'intermission' && G.intermission > 0) {
-      H.subAnnounce(`NEXT WAVE IN ${Math.ceil(G.intermission)}s — SPEND YOUR POINTS`, 0.5);
+      const advice = UP.Coop?.isGuest() ? '— AMMO RESTOCKS NEXT WAVE' : '— SPEND YOUR POINTS';
+      H.subAnnounce(`NEXT WAVE IN ${Math.ceil(G.intermission)}s ${advice}`, 0.5);
     }
     // powerup timers refresh ~4x/s
     H._puT = (H._puT || 0) - dt;
