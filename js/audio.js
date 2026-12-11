@@ -194,6 +194,7 @@ window.UP = window.UP || {};
     },
     zHit(pos) { A.noise({ dur: 0.09, freq: 700, type: 'bandpass', q: 2, gain: 0.28, pos }); },
     exploderBeep(pos) { for (let i = 0; i < 3; i++) A.tone({ freq: 1250 + i * 140, dur: 0.07, type: 'square', gain: 0.16, pos, delay: i * 0.16 }); },
+    energyImpact(pos) { A.noise({ dur: 0.11, freq: 1250, type: 'bandpass', q: 1.5, gain: 0.21, pos }); },
     explosion(pos, big = false) {
       A.noise({ dur: big ? 1.0 : 0.55, freq: 130, gain: big ? 1.0 : 0.7, rate: 0.5, pos });
       A.noise({ dur: big ? 0.45 : 0.25, freq: 900, gain: 0.45, pos, rate: 0.8 });

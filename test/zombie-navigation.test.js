@@ -81,6 +81,33 @@ test('bulkheads have collision while lifting and clear once the opening is tall 
   assert.ok(!games.segmentBlocked(0, -5, 0, -7, 1.5, 1.5));
 });
 
+test('bulkhead plaques update with power and retract with the door', () => {
+  reset();
+  const door = games.doors.find(d => d.id === 'decon-generator');
+  assert.equal(door.plaque.map, door.lockedSign);
+  assert.equal(door.lampMat.color.getHex(), door.lamps.locked);
+  games.setPower(true);
+  assert.equal(door.plaque.map, door.readySign);
+  open(door.id);
+  assert.equal(door.panel.visible, false);
+  assert.equal(door.lampMat.color.getHex(), door.lamps.open);
+  assert.ok(!games.raycastStatics.includes(door.panel));
+  reset();
+  assert.equal(door.panel.visible, true);
+  assert.equal(door.plaque.map, door.lockedSign);
+  assert.ok(games.raycastStatics.includes(door.panel));
+});
+
+test('player floor stays on the tunnel ramp and the west stairs without leaking outdoors', () => {
+  const step = 0.43;
+  for (const [x, z, y, expected] of [
+    [0, 6.1, 0, true], [0, 9, -1.5, true], [2.1, 9, -1.5, false], [0, 12.1, -2.99, true],
+    [-20, -22, 2.5, true], [-20, -19.75, 2.5, false], [-25.4, -24.1, 4.75, true],
+    [-14.1, -25, 5, true], [14.05, -22.3, 5, false], [0, -14, 5, true], [0, -13.98, 5, false],
+    [6.2, 4.5, 0.78, false],
+  ]) assert.equal(games.hasPlayableFloor(x, z, y, step), expected, `${x}, ${y}, ${z}`);
+});
+
 test('the service shortcut links the lab to storage without opening Security doors', () => {
   reset();
   const z = zombies.spawnAtVent({ x: 12.25, y: 0, z: -16 }, 'runner', 5);

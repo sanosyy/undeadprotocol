@@ -82,29 +82,40 @@ window.UP = window.UP || {};
     const surface = { x1, z1, x2, z2, axis, from, to, y0, y1 };
     M.floors.push(surface);
     M.walkSurfaces.push(surface);
-    const len = axis === 'z' ? Math.abs(z2 - z1) : Math.abs(x2 - x1);
-    const m = new T.Mesh(new T.BoxGeometry(axis === 'x' ? len : Math.abs(x2 - x1), 0.25,
-      axis === 'z' ? len : Math.abs(z2 - z1)), mat);
-    // slope so the mesh surface matches the height function:
-    // +z end goes DOWN with positive rotation.x; +x end goes DOWN with negative rotation.z
-    const ang = Math.atan2(Math.abs(y1 - y0), Math.abs(to - from));
-    if (axis === 'z') m.rotation.x = (to > from ? 1 : -1) * (y1 < y0 ? ang : -ang);
-    else m.rotation.z = (to > from ? 1 : -1) * (y1 < y0 ? -ang : ang);
-    m.position.set((x1 + x2) / 2, (y0 + y1) / 2 - 0.12, (z1 + z2) / 2);
+    return slopedSlab(surface, mat);
+  }
+
+  function slopedSlab({ x1, z1, x2, z2, axis, from, to, y0, y1 }, mat) {
+    const mesh = new T.BoxGeometry(x2 - x1, 0.22, z2 - z1);
+    const vertices = mesh.getAttribute('position');
+    const midX = (x1 + x2) / 2, midZ = (z1 + z2) / 2;
+    for (let i = 0; i < vertices.count; i++) {
+      const at = axis === 'x' ? midX + vertices.getX(i) : midZ + vertices.getZ(i);
+      const height = UP.lerp(y0, y1, (at - from) / (to - from));
+      vertices.setY(i, vertices.getY(i) - 0.11 + height);
+    }
+    mesh.computeVertexNormals();
+    const m = new T.Mesh(mesh, mat);
+    m.position.set(midX, 0, midZ);
     m.receiveShadow = true;
     M.scene.add(m);
     M.raycastStatics.push(m);
     return m;
   }
 
-  /* Text sign plane in world. */
+  /* Opaque plaques keep world text in the depth pass and readable in dark rooms. */
   function sign(text, x, y, z, ry, scale = 1, opts = {}) {
-    const tex = UP.Tex.text(text, opts);
-    const m = new T.Mesh(new T.PlaneGeometry(2.2 * scale, 0.55 * scale * (text.length > 18 ? 1.5 : 1)),
-      new T.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }));
-    m.position.set(x, y, z); m.rotation.y = ry;
-    M.scene.add(m);
-    return m;
+    const tex = UP.Tex.text(text, { ...opts, font: 'Arial', bg: '#12202a', glow: 'transparent' });
+    const group = new T.Group();
+    group.position.set(x, y, z);
+    group.rotation.y = ry;
+    const width = 2.2 * scale, height = 0.39 * scale;
+    const backing = new T.Mesh(new T.BoxGeometry(width + 0.055, height + 0.065, 0.060), _wallMatC);
+    const face = new T.Mesh(new T.PlaneGeometry(width, height), new T.MeshBasicMaterial({ map: tex, toneMapped: false }));
+    face.position.z = 0.032;
+    group.add(backing, face);
+    M.scene.add(group);
+    return group;
   }
 
   /* Room point light with lamp mesh. */
@@ -122,17 +133,16 @@ window.UP = window.UP || {};
   }
 
   /* -------------------------------------------------- doors */
-  /* w = opening width, h = door height, side = which face the sign renders on,
-     wallTop = top of the wall containing this door; a lintel is built above
-     the opening so there's no see-through gap over the door. */
-  function makeDoor(id, name, cost, needsPower, x, z, along, yBase, roomId, roomsOpen, w = 4, h = 2.6, side = -1, wallTop = 0) {
+  /* The frame and lift share the same doorway, with mirrored plaques on the moving panel. */
+  function makeDoor(id, name, cost, needsPower, x, z, along, yBase, roomId, roomsOpen, w, h, wallTop) {
     const group = new T.Group();
-    const mat = new T.MeshStandardMaterial({ map: UP.Tex.metal(2, 2), color: 0x929d9e, roughness: 0.7, metalness: 0.25 });
+    const mat = new T.MeshStandardMaterial({ color: 0x657c87, emissive: 0x344954, emissiveIntensity: 0.56,
+      roughness: 0.73, metalness: 0.13 });
     const panel = new T.Mesh(new T.BoxGeometry(along === 'z' ? w : 0.24, h, along === 'z' ? 0.24 : w), mat);
     panel.position.set(x, yBase + h / 2, z);
     panel.castShadow = true;
     group.add(panel);
-    const stripeMat = new T.MeshStandardMaterial({ map: UP.Tex.hazard(4, 1), roughness: 0.8 });
+    const stripeMat = new T.MeshBasicMaterial({ map: UP.Tex.hazard(4, 1), color: 0xc9bf8b });
     const stripe = new T.Mesh(new T.BoxGeometry(along === 'z' ? w : 0.26, 0.16, along === 'z' ? 0.26 : w), stripeMat);
     stripe.position.y = -h * 0.29;
     panel.add(stripe);
@@ -143,29 +153,36 @@ window.UP = window.UP || {};
       panel.add(rib);
     }
     // frame
-    const fMat = new T.MeshStandardMaterial({ color: 0x1a1e22, roughness: 0.6, metalness: 0.6 });
+    const fMat = new T.MeshStandardMaterial({ color: 0x39464d, roughness: 0.66, metalness: 0.28 });
+    const lamps = { locked: 0xf0776b, ready: 0xf3bb63, open: 0x85dfb5 };
+    const lampMat = new T.MeshBasicMaterial({ color: needsPower ? lamps.locked : lamps.ready, toneMapped: false });
     for (const s of [-1, 1]) {
       const post = new T.Mesh(new T.BoxGeometry(along === 'z' ? 0.28 : 0.5, h + 0.5, along === 'z' ? 0.5 : 0.28), fMat);
       post.position.set(along === 'z' ? x + s * (w / 2 + 0.14) : x, yBase + (h + 0.5) / 2,
                         along === 'z' ? z : z + s * (w / 2 + 0.14));
       group.add(post);
       M.raycastStatics.push(post);
+      for (const face of [-1, 1]) {
+        const edge = new T.Mesh(new T.BoxGeometry(along === 'z' ? 0.085 : 0.040, h * 0.56, along === 'z' ? 0.040 : 0.085), lampMat);
+        edge.position.copy(post.position);
+        edge.position.y = yBase + h * 0.54;
+        if (along === 'z') edge.position.z += face * 0.263;
+        else edge.position.x += face * 0.263;
+        group.add(edge);
+      }
     }
-    // status light
-    const lampMat = new T.MeshStandardMaterial({ color: 0x111111, emissive: 0xff2222, emissiveIntensity: 1.2 });
-    const lamp = new T.Mesh(new T.BoxGeometry(0.12, 0.12, 0.12), lampMat);
-    lamp.position.set(x + (along === 'z' ? w / 2 - 0.4 : 0.35), yBase + h + 0.2,
-                      z + (along === 'z' ? 0.35 : w / 2 - 0.4));
-    group.add(lamp);
-    // price sign
-    const stex = UP.Tex.text([name, needsPower ? `${cost} — REQUIRES POWER` : `${cost} POINTS`],
-      { size: 34, color: '#ffd76a', glow: '#ff9d2e' });
-    const s = new T.Mesh(new T.PlaneGeometry(2.0, 0.8),
-      new T.MeshBasicMaterial({ map: stex, transparent: true, depthWrite: false }));
-    const openSign = UP.Tex.text([name, 'OPEN'], { size: 34, color: '#b6e2da', glow: 'transparent' });
-    if (along === 'z') { s.position.set(x, yBase + h - 0.45, z + 0.42 * side); s.rotation.y = side > 0 ? 0 : Math.PI; }
-    else { s.position.set(x + 0.42 * side, yBase + h - 0.45, z); s.rotation.y = side > 0 ? Math.PI / 2 : -Math.PI / 2; }
-    group.add(s);
+    const doorText = (label, color) => UP.Tex.text([name, label], { font: 'Arial', size: 38, color, bg: '#12202a', glow: 'transparent' });
+    const readySign = doorText(`${cost} POINTS`, '#ffdf99');
+    const lockedSign = needsPower ? doorText('REQUIRES POWER', '#ffc5b7') : readySign;
+    const plaque = new T.MeshBasicMaterial({ map: lockedSign, toneMapped: false });
+    const plaqueGeo = new T.PlaneGeometry(Math.min(w * 0.84, 2.2), 0.59);
+    for (const face of [-1, 1]) {
+      const plate = new T.Mesh(plaqueGeo, plaque);
+      if (along === 'z') { plate.position.z = face * 0.167; plate.rotation.y = face > 0 ? 0 : Math.PI; }
+      else { plate.position.x = face * 0.167; plate.rotation.y = face > 0 ? Math.PI / 2 : -Math.PI / 2; }
+      plate.position.y = h * 0.15;
+      panel.add(plate);
+    }
     // lintel: fill the gap between the top of the door opening and the top
     // of the wall it sits in (otherwise there's a see-through slot)
     if (wallTop > yBase + h + 0.01) {
@@ -189,7 +206,7 @@ window.UP = window.UP || {};
     M.raycastStatics.push(panel);
 
     const door = { id, name, cost, needsPower, x, z, yBase, h, roomId,
-      roomsOpen: roomsOpen || [], panel, lampMat, collider, sign: s.material, closedSign: stex, openSign,
+      roomsOpen: roomsOpen || [], panel, lampMat, lamps, collider, plaque, lockedSign, readySign,
       opened: false, passable: false, anim: 0, dir: 0 };
     M.doors.push(door);
     return door;
@@ -377,7 +394,8 @@ window.UP = window.UP || {};
     makeWindow('w0a', 'A', -6, 4.5, 'x', -1, 0, 2);
     makeWindow('w0b', 'A', 6, 4.5, 'x', 1, 0, 2);
     roomLight(0, 3.0, 0, 0xffd9a0, 0.9, false);
-    sign('SECURITY QUARTERS', 0, 2.7, -5.8, 0, 1.2, { size: 40, color: '#cfd6de' });
+    sign('SECURITY QUARTERS', -3.9, 2.68, -5.81, 0, 1.04, { size: 40, color: '#cfd6de' });
+    sign('TO MAINTENANCE', 3.77, 2.66, 5.81, Math.PI, 0.94, { size: 39, color: '#f3cd89' });
     // AB corridor
     wallBox(-2, -14, -2, -6, 0, 2.4, _wallMatB);
     wallBox(2, -14, 2, -6, 0, 2.4, _wallMatB);
@@ -567,7 +585,7 @@ window.UP = window.UP || {};
     roomLight(24, 2.84, -15.65, 0x76b8d1, 0.7, false);
     sign('DECONTAMINATION', 20.1, 2.65, -13.79, 0, 1.07, { size: 39, color: '#b2e9ed' });
     sign('WEAPON FORGE', 28.77, 2.5, -12.57, -Math.PI / 2, 0.72, { size: 43, color: '#efbcd9' });
-    sign('STORAGE', 20.8, 2.72, -6.22, Math.PI, 0.68, { size: 42, color: '#f4c777' });
+    sign('TO WEAPON STORAGE', 23.1, 2.63, -6.19, Math.PI, 0.86, { size: 42, color: '#f4c777' });
     stationFootprint(M.stations.forge, 1.62, 1.08, 1.7);
     stationFootprint(M.stations.quick, 1.03, 0.9, 1.9);
   }
@@ -585,8 +603,10 @@ window.UP = window.UP || {};
     rampFloor(-2, 6, 2, 12, 'z', 6, 12, 0, -3, _floorB);
     wallBox(-2, 6, -2, 12, -3.2, 2.8, _wallMatC);
     wallBox(2, 6, 2, 12, -3.2, 2.8, _wallMatC);
-    slab(-2, 6, 2, 12, 2.8, 3.0, _wallMatC, false, true);
-    roomLight(0, 2.4, 9, 0xff8844, 0.5, true);
+    slopedSlab({ x1: -2, z1: 6, x2: 2, z2: 12, axis: 'z', from: 6, to: 12, y0: 2.82, y1: -0.18 }, _ceilMat);
+    roomLight(0, 1.95, 6.95, 0xffae70, 0.61, false);
+    roomLight(0, 0.14, 10.6, 0xffc478, 0.75, false);
+    sign('MAINTENANCE ↓', 1.82, 1.15, 7.72, -Math.PI / 2, 0.72, { size: 40, color: '#f1c98e' });
 
     // tunnels proper
     roomFloor(-10, 12, 10, 32, -3, _floorB);
@@ -603,7 +623,7 @@ window.UP = window.UP || {};
     roomLight(0, -0.7, 17, 0xffa050, 0.5, true);
     roomLight(-2, -0.7, 26, 0xffa050, 0.4, true);
     roomLight(6, -0.7, 29, 0x88ff99, 0.4, false);
-    sign('MAINTENANCE TUNNELS', 0, -0.8, 13.5, Math.PI, 1.1, { size: 34, color: '#d8a060' });
+    sign('MAINTENANCE TUNNELS', -9.81, -0.89, 16.15, Math.PI / 2, 1.1, { size: 34, color: '#d8a060' });
     makeVent('v1', 'F', -8.8, -3, 19);
     makeVent('v2', 'F', -8.8, -3, 27);
     // supports (along the east side, clear of the nav path down the middle)
@@ -655,8 +675,8 @@ window.UP = window.UP || {};
     roomLight(1.7, -0.61, 40.0, 0xebad68, 1.1, false);
     roomLight(11.7, -0.59, 42.85, 0x80c5ce, 1.05, false);
     roomLight(19.75, -0.63, 32.1, 0x81b9dc, 0.82, false);
-    sign('PUMP GALLERY', 0, -0.65, 36.2, Math.PI, 1.13, { size: 42, color: '#f4c773' });
-    sign('VAULT RETURN', 17.22, -0.68, 40.45, -Math.PI / 2, 0.90, { size: 42, color: '#b5dfee' });
+    sign('PUMP GALLERY', 5.15, -0.69, 36.2, 0, 1.13, { size: 42, color: '#f4c773' });
+    sign('VAULT RETURN', 17.30, -0.72, 37.2, -Math.PI / 2, 0.90, { size: 42, color: '#b5dfee' });
     makeVent('pump-west', 'J', -3.26, base, 44.25);
     makeVent('pump-east', 'J', 15.83, base, 44.4);
   }
@@ -683,7 +703,9 @@ window.UP = window.UP || {};
     wallBox(-24.4, -24.1, -15.2, -23.9, 0, 5.2, _wallMatB);
     // landing floor at y5 over z[-26,-24]
     roomFloor(-26, -26, -14, -24, 5, _wallMatC);
-    roomLight(-20, 7.6, -22, 0xffffff, 0.7, true);
+    roomLight(-17.5, 3.60, -22, 0xc0e0f5, 0.75, false);
+    roomLight(-23.9, 6.45, -22.9, 0xc0e0f5, 0.86, false);
+    sign('ROOFTOP ↑', -17.7, 2.98, -20.19, Math.PI, 0.82, { size: 40, color: '#acdce9' });
     // roof slab is over the lab; railings on roof R
     roomFloor(-14, -28, 14, -14, 5, _wallMatC);
     const railMat = new T.MeshStandardMaterial({ color: 0x2c3238, roughness: 0.6, metalness: 0.5 });
@@ -718,47 +740,53 @@ window.UP = window.UP || {};
   }
 
   function buildDoors() {
-    // (id, name, cost, power, x, z, along, yBase, roomId, roomsOpen, w, h, signSide)
+    // (id, name, cost, power, x, z, along, yBase, roomId, roomsOpen, w, h, wallTop)
     const defs = [
-      ['d1', 'LABORATORY', 750, false, 0, -6, 'z', 0, 'B', ['AB', 'B'], 4, 2.6, 1, 3.2],
-      ['d2', 'WEAPON STORAGE', 1000, false, 6, 0, 'x', 0, 'C', ['AC', 'C'], 2, 2.6, -1, 3.2],
-      ['d3', 'MEDICAL BAY', 750, false, -6, 0, 'x', 0, 'D', ['AD', 'D'], 2, 2.6, -1, 3.2],
-      ['d4', 'TUNNELS', 500, false, 0, 6, 'z', 0, 'F', ['AF', 'F'], 4, 2.6, -1, 3.2],
-      ['pd1', 'GENERATOR', 1250, false, 14, -22, 'x', 0, 'E', ['BE', 'E'], 4, 2.6, -1, 3.8],
-      ['d5', 'STAIRWELL', 1250, true, -14, -22, 'x', 0, 'S', ['S'], 2, 2.6, 1, 8.5],
-      ['pd3', 'ROOFTOP', 1500, true, -14, -25, 'x', 5, 'R', ['R'], 2, 2.2, -1, 7.2],
-      ['pd2', 'CONTAINMENT VAULT', 1000, true, 14, 20, 'x', -3, 'G', ['FG', 'G'], 4, 2.6, -1, -0.2],
-      ['service', 'SERVICE SHORTCUT', 750, true, 12.25, -14, 'z', 0, 'B', ['B', 'C'], 2.9, 2.65, -1, 3.8],
-      ['decon-storage', 'DECONTAMINATION', 700, false, 19.75, -3, 'z', 0, 'H', ['C', 'H'], 3.1, 2.62, 1, 3.0],
-      ['decon-generator', 'FORGE BULKHEAD', 750, true, 24, -18, 'z', 0, 'H', ['E', 'H'], 3.1, 2.65, -1, 3.6],
-      ['pump-access', 'PUMP GALLERY', 800, false, 0, 32, 'z', -3, 'J', ['F', 'J'], 4, 2.48, -1, -0.4],
-      ['pump-return', 'VAULT RETURN', 900, true, 20, 26, 'z', -3, 'G', ['G', 'J'], 4, 2.5, 1, -0.2],
+      ['d1', 'LABORATORY', 750, false, 0, -6, 'z', 0, 'B', ['AB', 'B'], 4, 2.6, 3.2],
+      ['d2', 'WEAPON STORAGE', 1000, false, 6, 0, 'x', 0, 'C', ['AC', 'C'], 2, 2.6, 3.2],
+      ['d3', 'MEDICAL BAY', 750, false, -6, 0, 'x', 0, 'D', ['AD', 'D'], 2, 2.6, 3.2],
+      ['d4', 'TUNNELS', 500, false, 0, 6, 'z', 0, 'F', ['AF', 'F'], 4, 2.6, 3.2],
+      ['pd1', 'GENERATOR', 1250, false, 14, -22, 'x', 0, 'E', ['BE', 'E'], 4, 2.6, 3.8],
+      ['d5', 'STAIRWELL', 1250, true, -14, -22, 'x', 0, 'S', ['S'], 2, 2.6, 8.5],
+      ['pd3', 'ROOFTOP', 1500, true, -14, -25, 'x', 5, 'R', ['R'], 2, 2.2, 7.2],
+      ['pd2', 'CONTAINMENT VAULT', 1000, true, 14, 20, 'x', -3, 'G', ['FG', 'G'], 4, 2.6, -0.2],
+      ['service', 'SERVICE SHORTCUT', 750, true, 12.25, -14, 'z', 0, 'B', ['B', 'C'], 2.9, 2.65, 3.8],
+      ['decon-storage', 'DECONTAMINATION', 700, false, 19.75, -3, 'z', 0, 'H', ['C', 'H'], 3.1, 2.62, 3.0],
+      ['decon-generator', 'FORGE BULKHEAD', 750, true, 24, -18, 'z', 0, 'H', ['E', 'H'], 3.1, 2.65, 3.6],
+      ['pump-access', 'PUMP GALLERY', 800, false, 0, 32, 'z', -3, 'J', ['F', 'J'], 4, 2.48, -0.4],
+      ['pump-return', 'VAULT RETURN', 900, true, 20, 26, 'z', -3, 'G', ['G', 'J'], 4, 2.5, -0.2],
     ];
     for (const d of defs) makeDoor(...d);
   }
 
   /* -------------------------------------------------- runtime API */
-  M.floorHeightAt = function (x, z, refY = 5) {
+  function surfaceHeight(f, x, z) {
+    if (!f.axis) return f.y;
+    const at = f.axis === 'x' ? x : z;
+    return UP.lerp(f.y0, f.y1, UP.clamp((at - f.from) / (f.to - f.from), 0, 1));
+  }
+
+  M.hasPlayableFloor = function (x, z, feet, step) {
+    return M.walkSurfaces.some(f => {
+      if (x < f.x1 || x > f.x2 || z < f.z1 || z > f.z2) return false;
+      const height = surfaceHeight(f, x, z);
+      return height >= feet - 3.1 && height <= feet + step;
+    });
+  };
+
+  M.floorHeightAt = function (x, z, refY = 5, step = 1.5) {
     let best = 0; // outdoor ground
     let bestY = -100;
     for (const f of M.floors) {
       if (x < f.x1 || x > f.x2 || z < f.z1 || z > f.z2) continue;
-      let y;
-      if (f.axis) {
-        const t = f.axis === 'z' ? (z - f.from) / (f.to - f.from) : (x - f.from) / (f.to - f.from);
-        y = UP.lerp(f.y0, f.y1, UP.clamp(t, 0, 1));
-      } else y = f.y;
-      // 1.5m step window: wide enough that a ramp never becomes "invalid"
-      // mid-climb (which used to snap players to the outdoor surface inside
-      // the tunnel trench), but still excludes elevated slabs like the roof
-      // over the lab (5m up) for players on the floor below.
-      if (y <= refY + 1.5 && y > bestY) { bestY = y; best = y; }
+      const y = surfaceHeight(f, x, z);
+      if (y <= refY + step && y > bestY) { bestY = y; best = y; }
     }
     return best;
   };
 
-  M.segmentBlocked = function (x1, z1, x2, z2, y1 = 1.5, y2 = 1.5) {
-    for (const c of M.losBlockers) if (UP.segHitsAABB3D(x1, y1, z1, x2, y2, z2, c)) return true;
+  M.segmentBlocked = function (x1, z1, x2, z2, y1 = 1.5, y2 = 1.5, ignore = null) {
+    for (const c of M.losBlockers) if (c !== ignore && UP.segHitsAABB3D(x1, y1, z1, x2, y2, z2, c)) return true;
     return false;
   };
 
@@ -769,7 +797,10 @@ window.UP = window.UP || {};
       L.lamp.material.emissive.setHex(on ? L.colorOn : L.offColor);
     }
     for (const d of M.doors) {
-      if (d.needsPower && !d.opened) d.lampMat.emissive.setHex(on ? 0xdca538 : 0xff2222);
+      if (d.needsPower && !d.opened) {
+        d.lampMat.color.setHex(on ? d.lamps.ready : d.lamps.locked);
+        d.plaque.map = on ? d.readySign : d.lockedSign;
+      }
     }
     if (window.UP.Audio && on) { /* surge sound handled by caller */ }
   };
@@ -851,10 +882,14 @@ window.UP = window.UP || {};
         if (!d.passable && lift >= 1.8) {
           d.passable = true;
           M.doorRevision++;
-          d.lampMat.emissive.setHex(0x22ff44);
-          d.sign.map = d.openSign;
+          d.lampMat.color.setHex(d.lamps.open);
         }
-        if (d.anim >= 1) d.dir = 0;
+        if (d.anim >= 1) {
+          d.dir = 0;
+          d.panel.visible = false;
+          const rayIndex = M.raycastStatics.indexOf(d.panel);
+          if (rayIndex >= 0) M.raycastStatics.splice(rayIndex, 1);
+        }
       }
     }
   };
@@ -863,7 +898,7 @@ window.UP = window.UP || {};
     if (door.opened) return;
     door.opened = true;
     door.dir = 1;
-    door.lampMat.emissive.setHex(0xdca538);
+    door.lampMat.color.setHex(door.lamps.ready);
     for (const rid of door.roomsOpen) M.rooms[rid].accessible = true;
     if (door.roomId) M.rooms[door.roomId].accessible = true;
   };
@@ -873,10 +908,12 @@ window.UP = window.UP || {};
     for (const d of M.doors) {
       d.opened = false; d.passable = false; d.anim = 0; d.dir = 0;
       d.panel.position.y = d.yBase + d.h / 2;
+      d.panel.visible = true;
+      if (!M.raycastStatics.includes(d.panel)) M.raycastStatics.push(d.panel);
       d.collider.y1 = d.yBase;
       d.collider.y2 = d.yBase + d.h;
-      d.lampMat.emissive.setHex(d.needsPower ? 0xff2222 : 0x886622);
-      d.sign.map = d.closedSign;
+      d.lampMat.color.setHex(d.needsPower ? d.lamps.locked : d.lamps.ready);
+      d.plaque.map = d.lockedSign;
     }
     for (const w of M.windows) {
       w.count = 5; w.queue = 0;

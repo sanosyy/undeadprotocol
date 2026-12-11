@@ -33,6 +33,7 @@ window.UP = window.UP || {};
   };
 
   const EYE = 1.66, EYE_CROUCH = 1.06, RADIUS = 0.34;
+  const STEP_HEIGHT = 0.43;
 
   const keys = {};
   let mouseDX = 0, mouseDY = 0;
@@ -366,6 +367,8 @@ window.UP = window.UP || {};
   const projectiles = [];
   const projectileModels = new Map();
   const projectileRay = new T.Raycaster();
+  const projectileStep = new T.Vector3(), projectileDirection = new T.Vector3();
+  const projectileHits = [];
   const Y_AXIS = new T.Vector3(0, 1, 0);
 
   function fireProjectile(w, origin, dir, muzzleWorld) {
@@ -377,10 +380,10 @@ window.UP = window.UP || {};
       else geometry = new T.SphereGeometry(0.085, 8, 6);
       const material = new T.MeshStandardMaterial({ color: def.rocket || def.fuse ? 0x565455 : def.projColor,
         emissive: def.projColor, emissiveIntensity: def.fuse ? 0.36 : 0.7 });
-      projectileModels.set(def.id, { geometry, material });
+      projectileModels.set(def.id, { geometry, material, spare: [] });
     }
-    const { geometry, material } = projectileModels.get(def.id);
-    const mesh = new T.Mesh(geometry, material);
+    const { geometry, material, spare } = projectileModels.get(def.id);
+    const mesh = spare.pop() || new T.Mesh(geometry, material);
     mesh.position.copy(muzzleWorld);
     const vel = dir.clone().multiplyScalar(22).add(origin).sub(muzzleWorld).normalize().multiplyScalar(def.projSpeed);
     if (def.fuse) vel.y += 3.65;
@@ -429,10 +432,11 @@ window.UP = window.UP || {};
       p.t -= dt;
       if (p.def.gravity) p.vel.y -= p.def.gravity * dt;
       const pos = p.mesh.position;
-      const step = p.vel.clone().multiplyScalar(dt);
-      projectileRay.set(pos, step.clone().normalize());
-      projectileRay.far = step.length();
-      const hit = projectileRay.intersectObjects(targets, false).find(entry => !entry.object.userData.z?.dead);
+      projectileStep.copy(p.vel).multiplyScalar(dt);
+      projectileRay.set(pos, projectileDirection.copy(projectileStep).normalize());
+      projectileRay.far = projectileStep.length();
+      projectileHits.length = 0;
+      const hit = projectileRay.intersectObjects(targets, false, projectileHits).find(entry => !entry.object.userData.z?.dead);
       let finish = p.t <= 0;
       if (hit) {
         pos.copy(hit.point);
@@ -447,23 +451,27 @@ window.UP = window.UP || {};
           p.vel.reflect(normal).multiplyScalar(0.60);
         } else finish = true;
       } else {
-        pos.add(step);
+        pos.add(projectileStep);
         if (pos.y < UP.Map.floorHeightAt(pos.x, pos.z, pos.y - 1.15)) {
           finish = true;
         }
       }
       if (p.def.rocket || p.def.fuse) p.mesh.quaternion.setFromUnitVectors(Y_AXIS, p.vel.clone().normalize());
       if (finish) {
+        projectiles.splice(i, 1);
+        releaseProjectile(p);
         if (p.def.splash) {
           UP.Game.explosion(pos, p.def.splash.r, p.def.splash.dmg * (p.tier >= 1 ? 1.5 : 1), false, p.def.projColor);
         }
-        P.scene.remove(p.mesh);
-        projectiles.splice(i, 1);
       }
     }
   }
+  function releaseProjectile(p) {
+    P.scene.remove(p.mesh);
+    projectileModels.get(p.def.id).spare.push(p.mesh);
+  }
   function clearProjectiles() {
-    for (const p of projectiles) P.scene.remove(p.mesh);
+    for (const p of projectiles) releaseProjectile(p);
     projectiles.length = 0;
   }
 
@@ -662,15 +670,17 @@ window.UP = window.UP || {};
     // horizontal collision (axis separated)
     const h = 1.75 - P.crouchT * 0.65;
     const feet = P.pos.y;
-    let nx = P.pos.x + P.vel.x * dt;
-    if (!boxBlocked(nx, P.pos.z, feet, h)) P.pos.x = nx; else P.vel.x *= 0.1;
-    let nz = P.pos.z + P.vel.z * dt;
-    if (!boxBlocked(P.pos.x, nz, feet, h)) P.pos.z = nz; else P.vel.z *= 0.1;
+    const nx = P.pos.x + P.vel.x * dt;
+    if (Map.hasPlayableFloor(nx, P.pos.z, feet, STEP_HEIGHT) && !boxBlocked(nx, P.pos.z, feet, h)) P.pos.x = nx;
+    else P.vel.x *= 0.1;
+    const nz = P.pos.z + P.vel.z * dt;
+    if (Map.hasPlayableFloor(P.pos.x, nz, feet, STEP_HEIGHT) && !boxBlocked(P.pos.x, nz, feet, h)) P.pos.z = nz;
+    else P.vel.z *= 0.1;
 
     // vertical
     const wasOnGround = P.onGround;
     P.pos.y += P.vel.y * dt;
-    const gy = Map.floorHeightAt(P.pos.x, P.pos.z, feet + 0.6);
+    const gy = Map.floorHeightAt(P.pos.x, P.pos.z, feet, STEP_HEIGHT);
     if (P.pos.y <= gy + 0.02) {
       if (!P.onGround && P.vel.y < -3) UP.Audio.land();
       P.pos.y = gy;
@@ -690,7 +700,7 @@ window.UP = window.UP || {};
     // revert to the last position that was provably clear instead of
     // leaving the player frozen until they press K
     const h2 = 1.75 - P.crouchT * 0.65;
-    if (boxBlocked(P.pos.x, P.pos.z, P.pos.y, h2)) {
+    if (!Map.hasPlayableFloor(P.pos.x, P.pos.z, P.pos.y, STEP_HEIGHT) || boxBlocked(P.pos.x, P.pos.z, P.pos.y, h2)) {
       if (P.safeX !== undefined) {
         P.pos.x = P.safeX; P.pos.z = P.safeZ;
         if (P.safeY !== undefined) P.pos.y = P.safeY;
@@ -712,6 +722,7 @@ window.UP = window.UP || {};
   function boxBlocked(x, z, feet, h) {
     const b = { x1: x - RADIUS, y1: feet + 0.25, z1: z - RADIUS, x2: x + RADIUS, y2: feet + h, z2: z + RADIUS };
     for (const c of UP.Map.colliders) if (UP.boxOverlap(b, c)) return true;
+    if (UP.Machines.box && UP.boxOverlap(b, UP.Machines.box.collider)) return true;
     return false;
   }
 

@@ -37,33 +37,34 @@ window.UP = window.UP || {};
   };
 
   /* ---------------- explosions ---------------- */
-  let expPool = null;
-  function getExplosionMesh() {
-    if (!expPool) expPool = [];
-    for (const e of expPool) if (e.t <= 0) return e;
-    const mesh = new T.Mesh(new T.SphereGeometry(1, 10, 8),
-      new T.MeshBasicMaterial({ color: 0xffaa44, transparent: true, opacity: 0.7, depthWrite: false }));
-    mesh.visible = false;
-    UP.Main.scene.add(mesh);
-    const light = new T.PointLight(0xffaa44, 0, 10, 2);
-    mesh.add(light);
-    const e = { mesh, light, t: 0, r: 3 };
-    expPool.push(e);
-    return e;
+  const explosions = [];
+  function initExplosions() {
+    const shape = new T.SphereGeometry(1, 10, 8);
+    for (let i = 0; i < 8; i++) {
+      const mesh = new T.Mesh(shape, new T.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }));
+      mesh.visible = false;
+      UP.Main.scene.add(mesh);
+      explosions.push({ mesh, t: 0, duration: 0, r: 0, opacity: 0 });
+    }
   }
 
   /* Splash damage + visual. hurtPlayer also applies falloff damage to player. */
   G.explosion = function (pos, radius, dmg, hurtPlayer, color = 0xffaa44) {
-    const e = getExplosionMesh();
-    e.t = 0.45; e.r = radius;
-    e.mesh.visible = true;
-    e.mesh.position.copy(pos);
-    e.mesh.scale.set(0.2, 0.2, 0.2);
-    e.mesh.material.color.setHex(color);
-    e.mesh.material.opacity = 0.75;
-    e.light.color.setHex(color);
-    e.light.intensity = 3;
-    UP.Audio.explosion(pos, radius > 4);
+    const compact = radius < 2;
+    const effect = explosions.find(e => e.t <= 0);
+    if (effect) {
+      effect.duration = compact ? 0.16 : 0.45;
+      effect.t = effect.duration;
+      effect.r = compact ? radius * 0.46 : radius;
+      effect.opacity = compact ? 0.34 : 0.64;
+      effect.mesh.visible = true;
+      effect.mesh.position.copy(pos);
+      effect.mesh.scale.setScalar(0.17);
+      effect.mesh.material.color.setHex(color);
+      effect.mesh.material.opacity = effect.opacity;
+    }
+    if (compact) UP.Audio.energyImpact(pos);
+    else UP.Audio.explosion(pos, radius > 4);
 
     const P = UP.Player;
     for (const z of [...UP.Zombies.alive]) {
@@ -296,10 +297,10 @@ window.UP = window.UP || {};
     let best = null, bestD = 1e9;
     const all = M.interactables.concat(G._supply ? [G._supply.interactable] : []);
     for (const it of all) {
-      const ix = it.dynamic ? it.x : it.x;
-      const iy = it.y, iz = it.dynamic ? it.z : it.z;
+      const { x: ix, y: iy, z: iz } = it;
       const d = Math.hypot(ix - P.pos.x, iz - P.pos.z);
       if (d < (it.r || 2.2) && d < bestD && Math.abs(P.pos.y + 1 - iy) < 1.6) {
+        if (UP.Map.segmentBlocked(P.pos.x, P.pos.z, ix, iz, P.pos.y + 1.35, iy, it.door?.collider)) continue;
         const label = it.label();
         if (label !== null && label !== undefined) { best = it; bestD = d; }
       }
@@ -334,6 +335,7 @@ window.UP = window.UP || {};
   }
 
   G.init = function () {
+    initExplosions();
     G.unstuckCd = 0;
     document.addEventListener('keydown', e => {
       if (e.code === 'KeyF' && (G.state === 'playing' || G.state === 'intermission')) {
@@ -364,6 +366,7 @@ window.UP = window.UP || {};
 
   /* ---------------- run lifecycle ---------------- */
   G.start = function () {
+    for (const effect of explosions) { effect.t = 0; effect.mesh.visible = false; }
     UP.Map.resetDynamic();
     UP.Machines.reset();
     UP.Zombies.clear();
@@ -481,13 +484,12 @@ window.UP = window.UP || {};
     UP.Audio.updateAmbience(dt, G.round);
 
     // explosions anim
-    for (const e of (expPool || [])) {
+    for (const e of explosions) {
       if (e.t > 0) {
         e.t -= dt;
-        const f = 1 - e.t / 0.45;
+        const f = 1 - Math.max(0, e.t) / e.duration;
         e.mesh.scale.setScalar(0.2 + f * e.r);
-        e.mesh.material.opacity = 0.75 * (1 - f);
-        e.light.intensity = 3 * (1 - f);
+        e.mesh.material.opacity = e.opacity * (1 - f);
         if (e.t <= 0) e.mesh.visible = false;
       }
     }

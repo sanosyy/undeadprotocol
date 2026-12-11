@@ -68,7 +68,7 @@ Two loops expand the facility:
   return costs 900 and gives a second way into Containment. The gallery has
   Stamin-Up and a heavy weapon wall buy.
 
-The Mystery Box starts in Main Laboratory and relocates to opened rooms,
+The Mystery Box starts in Security Quarters and relocates to opened rooms,
 including Decontamination and Pump Gallery.
 
 ## Tech notes

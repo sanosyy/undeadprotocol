@@ -58,7 +58,7 @@ window.UP = window.UP || {};
     const machine = { def, group: g, cabinet, needsPower };
     MAC.perks.push(machine);
     MAC.interactables.push({
-      x, y: y + 1, z, r: 2.1,
+      x: x + Math.sin(ry) * 0.57, y: y + 1, z: z + Math.cos(ry) * 0.57, r: 2.1,
       machine,
       label() {
         const P = UP.Player;
@@ -149,9 +149,10 @@ window.UP = window.UP || {};
 
   /* ===================  MYSTERY BOX  =================== */
   const BOX_SPOTS = [
-    { x: -4, y: 0, z: -17, yaw: Math.PI, roomId: 'B' },
-    { x: 19, y: -3, z: 21.5, yaw: 0, roomId: 'G' },
-    { x: 6, y: -3, z: 28, yaw: -Math.PI / 2, roomId: 'F' },
+    { x: -3.50, y: 0, z: 5.10, yaw: Math.PI, roomId: 'A' },
+    { x: 3.75, y: 0, z: -15.10, yaw: Math.PI, roomId: 'B' },
+    { x: 19, y: -3, z: 17.15, yaw: 0, roomId: 'G' },
+    { x: 7.2, y: -3, z: 27.8, yaw: -Math.PI / 2, roomId: 'F' },
     { x: 18.18, y: 0, z: -8.25, yaw: Math.PI / 2, roomId: 'H' },
     { x: 10.35, y: -3, z: 44.83, yaw: Math.PI, roomId: 'J' },
   ];
@@ -161,15 +162,18 @@ window.UP = window.UP || {};
     MAC.box.spotIdx = index;
     MAC.box.g.position.set(x, y, z);
     MAC.box.g.rotation.y = yaw;
+    const { collider } = MAC.box;
+    const [dx, dz] = Math.abs(Math.sin(yaw)) > 0.5 ? [0.48, 0.77] : [0.77, 0.48];
+    Object.assign(collider, { x1: x - dx, x2: x + dx, y1: y, y2: y + 0.74, z1: z - dz, z2: z + dz });
   }
 
   function buildMysteryBox() {
     const model = UP.Equipment.buildReward('cache', 0x55cabb);
     const g = model.root, lid = model.parts.lid;
     // "?" sign
-    const q = new T.Mesh(new T.PlaneGeometry(0.6, 0.6),
-      new T.MeshBasicMaterial({ map: UP.Tex.text('?', { size: 90, color: '#3be2c8', bg: null, glow: '#3be2c8' }), transparent: true }));
-    q.position.set(0, 1.9, 0);
+    const q = new T.Sprite(new T.SpriteMaterial({ map: UP.Tex.text('?', { size: 90, color: '#85e2d6', bg: null, glow: 'transparent' }), depthWrite: false }));
+    q.position.set(0, 1.68, 0);
+    q.scale.set(0.64, 0.64, 1);
     g.add(q);
     const beam = new T.PointLight(0x3be2c8, 0.9, 6, 2);
     beam.position.set(0, 1.4, 0);
@@ -177,7 +181,7 @@ window.UP = window.UP || {};
     MAC.scene.add(g);
 
     MAC.box = {
-      g, lid, accent: model.accent, q, beam, spotIdx: 0, uses: 0,
+      g, lid, accent: model.accent, q, beam, spotIdx: 0, uses: 0, collider: {},
       state: 'closed', t: 0, offerId: null, cycleT: 0, cycleN: 0, offerT: 0,
     };
     setBoxSpot(0);
@@ -258,7 +262,7 @@ window.UP = window.UP || {};
     MAC.pap = { g, slotMat: model.accent, gear: model.parts.rotor, tray: model.parts.tray, light, workpiece: null };
 
     MAC.interactables.push({
-      x, y: y + 1, z, r: 2.1,
+      x: x + Math.sin(ry) * 0.63, y: y + 1, z: z + Math.cos(ry) * 0.63, r: 2.1,
       label() {
         const P = UP.Player;
         const w = P.curWeapon();
@@ -388,6 +392,7 @@ window.UP = window.UP || {};
     for (const door of UP.Map.doors) {
       MAC.interactables.push({
         x: door.x, y: door.yBase + 1, z: door.z, r: 2.4,
+        door,
         label() {
           if (door.opened) return null;
           if (door.needsPower && !UP.Map.powerOn) return `${door.name} — REQUIRES POWER`;
@@ -408,7 +413,9 @@ window.UP = window.UP || {};
   /* Barricade repair is a hold-interaction handled by game, expose helper */
   MAC.nearestWindow = function (px, py, pz) {
     let best = null, bd = 3.2;
+    if (Math.abs(py) > 1.15) return null;
     for (const w of UP.Map.windows) {
+      if ((px - w.cx) * w.outX + (pz - w.cz) * w.outZ >= 0) continue;
       const d = Math.hypot(w.cx - px, w.cz - pz);
       if (d < bd) { bd = d; best = w; }
     }
@@ -564,7 +571,7 @@ window.UP = window.UP || {};
       }
     } else {
       b.beam.intensity = 0.9 + Math.sin(time * 2) * 0.15;
-      b.q.rotation.y = Math.sin(time) * 0.4;
+      b.q.position.y = 1.68 + Math.sin(time * 2) * 0.045;
     }
     b.accent.emissiveIntensity = 0.4 + b.beam.intensity * 0.33;
 
