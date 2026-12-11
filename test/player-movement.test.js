@@ -32,6 +32,7 @@ function fixture(surfaces, colliders = []) {
   const player = UP.Player;
   player.init(new THREE.PerspectiveCamera(), new THREE.Scene());
   return {
+    UP,
     player,
     place(x, y, z) {
       player.pos.set(x, y, z);
@@ -115,4 +116,16 @@ test('holding C crouches, sprinting into C slides, and a wall stops the slide', 
   key('ShiftLeft', false);
   tick(32);
   assert.equal(player.crouch, false);
+});
+
+test('guest health stays at the latest value received from the host', () => {
+  const { UP, player, place, tick } = fixture([ground]);
+  place(0, 0, 0);
+  UP.Coop = { isGuest: () => true };
+  player.health = 70;
+  tick(30);
+  assert.equal(player.health, 70);
+  UP.Coop = { isGuest: () => false };
+  tick(30);
+  assert.ok(player.health > 70);
 });

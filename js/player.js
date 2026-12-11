@@ -832,7 +832,7 @@ window.UP = window.UP || {};
     if (active && !P.dead) P.tryFire(dt);
 
     // health regen
-    if (P.time - P.lastHurt > 4 && P.health < P.maxHealth && !P.dead) {
+    if (!UP.Coop?.isGuest() && P.time - P.lastHurt > 4 && P.health < P.maxHealth && !P.dead) {
       P.health = Math.min(P.maxHealth, P.health + 14 * dt);
     }
 
