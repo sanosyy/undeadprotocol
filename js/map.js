@@ -18,6 +18,11 @@ window.UP = window.UP || {};
     crates: [],
     vents: [],
     walkSurfaces: [],
+    stations: {
+      forge: { x: 27.9, y: 0, z: -12.55, yaw: -Math.PI / 2 },
+      quick: { x: 27.95, y: 0, z: -7.35, yaw: -Math.PI / 2 },
+      stamin: { x: 5.7, y: -3, z: 45.18, yaw: Math.PI },
+    },
     doorRevision: 0,
     rooms: {},
     lights: [],
@@ -65,7 +70,11 @@ window.UP = window.UP || {};
     M.floors.push(surface);
     M.walkSurfaces.push(surface);
     const m = slab(x1, z1, x2, z2, y - 0.1, y, mat, false, true);
-    m.material.map && (m.material.map.repeat.set(Math.abs(x2 - x1) / 4, Math.abs(z2 - z1) / 4));
+    if (mat.map) {
+      const uv = m.geometry.getAttribute('uv');
+      const tileX = (x2 - x1) / 4, tileZ = (z2 - z1) / 4;
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * tileX, uv.getY(i) * tileZ);
+    }
     return m;
   }
 
@@ -153,7 +162,7 @@ window.UP = window.UP || {};
       { size: 34, color: '#ffd76a', glow: '#ff9d2e' });
     const s = new T.Mesh(new T.PlaneGeometry(2.0, 0.8),
       new T.MeshBasicMaterial({ map: stex, transparent: true, depthWrite: false }));
-    const off = w / 2 - 0.05;
+    const openSign = UP.Tex.text([name, 'OPEN'], { size: 34, color: '#b6e2da', glow: 'transparent' });
     if (along === 'z') { s.position.set(x, yBase + h - 0.45, z + 0.42 * side); s.rotation.y = side > 0 ? 0 : Math.PI; }
     else { s.position.set(x + 0.42 * side, yBase + h - 0.45, z); s.rotation.y = side > 0 ? Math.PI / 2 : -Math.PI / 2; }
     group.add(s);
@@ -180,7 +189,8 @@ window.UP = window.UP || {};
     M.raycastStatics.push(panel);
 
     const door = { id, name, cost, needsPower, x, z, yBase, h, roomId,
-      roomsOpen: roomsOpen || [], panel, lampMat, collider, opened: false, passable: false, anim: 0, dir: 0 };
+      roomsOpen: roomsOpen || [], panel, lampMat, collider, sign: s.material, closedSign: stex, openSign,
+      opened: false, passable: false, anim: 0, dir: 0 };
     M.doors.push(door);
     return door;
   }
@@ -259,6 +269,7 @@ window.UP = window.UP || {};
       E: { name: 'GENERATOR ROOM', accessible: false }, AF: { name: '', accessible: false },
       F: { name: 'MAINTENANCE TUNNELS', accessible: false }, FG: { name: '', accessible: false },
       G: { name: 'CONTAINMENT VAULT', accessible: false }, S: { name: 'WEST STAIRWELL', accessible: false },
+      H: { name: 'DECONTAMINATION', accessible: false }, J: { name: 'PUMP GALLERY', accessible: false },
       R: { name: 'ROOFTOP', accessible: false } };
 
     buildGroundAndSky();
@@ -268,10 +279,12 @@ window.UP = window.UP || {};
     buildServiceLink();
     buildMedical();
     buildGenerator();
+    buildDecontamination();
     buildTunnels();
+    buildPumpGallery();
     buildStairwellAndRoof();
     buildDoors();
-    UP.MapDetails.build(scene, M.crates);
+    M.raycastStatics.push(...UP.MapDetails.build(scene, M.crates));
     UP.Navigation.build(M);
     const chip = new T.BoxGeometry(0.16, 0.043, 0.035);
     const wood = new T.MeshStandardMaterial({ color: 0x906a45, roughness: 0.93 });
@@ -288,7 +301,7 @@ window.UP = window.UP || {};
     const gMat = new T.MeshStandardMaterial({ map: UP.Tex.grass(30, 30), roughness: 1 });
     const rects = [ [-70, -70, 70, -26], [-14, -26, 70, 6], [-70, -26, -26, 6],
                     [-26, -20, -14, 6], [-70, 6, -2, 70], [2, 6, 70, 70] ];
-    for (const r of rects) slab(r[0], r[1], r[2], r[3], -0.02, 0.02, gMat, false, true);
+    for (const r of rects) slab(r[0], r[1], r[2], r[3], -0.065, -0.035, gMat, false, true);
 
     // moonlight
     const moon = new T.DirectionalLight(0x8fa3cc, 0.4);
@@ -457,7 +470,8 @@ window.UP = window.UP || {};
     roomFloor(10, -3, 22, 3, 0, _floorC);
     slab(10, -3, 22, 3, H, H + 0.2, _ceilMat, false, true);
     wallBox(10, -3, 10.8, -3, 0, H, _wallMatB);
-    wallBox(13.7, -3, 22, -3, 0, H, _wallMatB);
+    wallBox(13.7, -3, 18.2, -3, 0, H, _wallMatB);
+    wallBox(21.3, -3, 22, -3, 0, H, _wallMatB);
     wallBox(10.8, -3, 13.7, -3, 2.65, H, _wallMatB);
     wallBox(10, 3, 14, 3, 0, H, _wallMatB); wallBox(18, 3, 22, 3, 0, H, _wallMatB);
     makeWindow('w3', 'C', 16, 3, 'z', 0, 1, 4);
@@ -466,8 +480,7 @@ window.UP = window.UP || {};
     wallBox(10, -1, 10, 1, 2.6, H, _wallMatB); // lintel over the AC corridor mouth
     roomLight(16, 2.8, 0, 0xffd9a0, 0.85, false);
     sign('WEAPON STORAGE', 16, 2.6, -2.8, 0, 1.1, { size: 38, color: '#d8c892' });
-    // gun racks / shelving — x[15,20] so it never covers the SMG wall buy at x=12.5
-    propBox(17.5, 0, -2.4, 5, 2.2, 0.5, _wallMatC);
+    propBox(15.65, 0, -2.42, 2.65, 2.2, 0.5, _wallMatC);
     propBox(19, 0, 2.2, 1.0, 1.1, 1.0, _floorD);
     propBox(20.8, 0, 2.0, 1.2, 0.8, 1.2, _floorD);
   }
@@ -507,24 +520,64 @@ window.UP = window.UP || {};
     slab(18, -28, 28, -18, H, H + 0.2, _ceilMat, false, true);
     wallBox(18, -28, 21, -28, 0, H, _wallMatB); wallBox(25, -28, 28, -28, 0, H, _wallMatB);
     makeWindow('w5', 'E', 23, -28, 'z', 0, -1, 4);
-    wallBox(18, -18, 28, -18, 0, H, _wallMatB);
+    wallBox(18, -18, 22.45, -18, 0, H, _wallMatB);
+    wallBox(25.55, -18, 28, -18, 0, H, _wallMatB);
     wallBox(28, -28, 28, -18, 0, H, _wallMatB);
     wallBox(18, -28, 18, -24, 0, H, _wallMatB); wallBox(18, -20, 18, -18, 0, H, _wallMatB);
     wallBox(18, -24, 18, -20, 2.8, H, _wallMatB); // lintel over the BE corridor mouth
     roomLight(23, 3.2, -23, 0xffc890, 0.75, true);
-    sign('GENERATOR ROOM', 23, 3.0, -18.3, Math.PI, 1.1, { size: 38, color: '#d8a878' });
+    sign('GENERATOR ROOM', 20.35, 2.96, -18.32, Math.PI, 1.02, { size: 38, color: '#d8a878' });
     makeVent('v4', 'E', 26.4, 0, -20);
     propBox(26.5, 0, -26.5, 1.2, 1.2, 1.2, _floorD);
     propBox(19.2, 0, -26.8, 1.0, 0.9, 1.0, _wallMatC);
     // pipes along south wall (with colliders so the player doesn't clip through)
     const pipeMat = new T.MeshStandardMaterial({ color: 0x3a4148, roughness: 0.5, metalness: 0.7 });
     for (let i = 0; i < 3; i++) {
-      const p = new T.Mesh(new T.CylinderGeometry(0.09, 0.09, 9.6, 8), pipeMat);
+      const p = new T.Mesh(new T.CylinderGeometry(0.09, 0.09, 3.8, 8), pipeMat);
       p.rotation.z = Math.PI / 2;
-      p.position.set(23, 1.2 + i * 0.35, -17.6);
+      p.position.set(20.2, 1.2 + i * 0.35, -17.6);
       scene().add(p);
-      addBoxCollider(18.2, 1.1 + i * 0.35, -17.72, 27.8, 1.32 + i * 0.35, -17.48, false);
+      addBoxCollider(18.3, 1.1 + i * 0.35, -17.72, 22.1, 1.32 + i * 0.35, -17.48, false);
     }
+  }
+
+  /* ---------- decontamination H ---------- */
+  function buildDecontamination() {
+    const top = 3.35;
+    const deck = new T.MeshStandardMaterial({ map: UP.Tex.labTile(2.3, 2.3), color: 0x9cb7bc, roughness: 0.76 });
+    for (const [x1, z1, x2, z2] of [[17, -14, 29, -6], [22.45, -18, 25.55, -14], [18.2, -6, 21.3, -3]]) {
+      roomFloor(x1, z1, x2, z2, 0, deck);
+      slab(x1, z1, x2, z2, top, top + 0.19, _ceilMat);
+    }
+    const partitions = [
+      [17, -14, 17, -6], [17, -14, 22.45, -14], [25.55, -14, 29, -14],
+      [17, -6, 18.2, -6], [21.3, -6, 29, -6],
+      [29, -14, 29, -11.65], [29, -8.35, 29, -6],
+      [22.45, -18, 22.45, -14], [25.55, -18, 25.55, -14],
+      [18.2, -6, 18.2, -3], [21.3, -6, 21.3, -3],
+    ];
+    for (const line of partitions) wallBox(...line, 0, top, _wallMatA);
+    wallBox(29, -11.65, 29, -8.35, 2.67, top, _wallMatA);
+    makeWindow('decon-east', 'H', 29, -10, 'x', 1, 0, 3.3);
+    makeVent('decon-supply', 'H', 23.8, 0, -7.0);
+    propBox(21.05, 0, -10.65, 1.65, 1.05, 1.0, _wallMatB);
+    propBox(17.7, 0, -12.75, 0.75, 1.7, 1.0, _wallMatC);
+    roomLight(20.1, 3.03, -10.8, 0x6ccfcd, 0.87, false);
+    roomLight(25.75, 3.02, -10.2, 0xbbd9f2, 1.04, false);
+    roomLight(24, 2.84, -15.65, 0x76b8d1, 0.7, false);
+    sign('DECONTAMINATION', 20.1, 2.65, -13.79, 0, 1.07, { size: 39, color: '#b2e9ed' });
+    sign('WEAPON FORGE', 28.77, 2.5, -12.57, -Math.PI / 2, 0.72, { size: 43, color: '#efbcd9' });
+    sign('STORAGE', 20.8, 2.72, -6.22, Math.PI, 0.68, { size: 42, color: '#f4c777' });
+    stationFootprint(M.stations.forge, 1.62, 1.08, 1.7);
+    stationFootprint(M.stations.quick, 1.03, 0.9, 1.9);
+  }
+
+  function stationFootprint(station, width, depth, height) {
+    const rotated = Math.abs(Math.sin(station.yaw)) > 0.5;
+    const sx = (rotated ? depth : width) / 2;
+    const sz = (rotated ? width : depth) / 2;
+    const { x, y, z } = station;
+    addBoxCollider(x - sx, y, z - sz, x + sx, y + height, z + sz);
   }
 
   /* ---------- tunnels F + vault G ---------- */
@@ -541,7 +594,8 @@ window.UP = window.UP || {};
     // copy-pasted from the east wall with a phantom hole at z[18,22] that let
     // players walk out under the map and snap to the surface)
     wallBox(10, 12, 10, 18, -3, -0.4, _wallMatC); wallBox(10, 22, 10, 32, -3, -0.4, _wallMatC);
-    wallBox(-10, 32, 10, 32, -3, -0.4, _wallMatC);
+    wallBox(-10, 32, -2, 32, -3, -0.4, _wallMatC);
+    wallBox(2, 32, 10, 32, -3, -0.4, _wallMatC);
     // north wall of the tunnel pit (ramp opening x[-2,2] stays open)
     wallBox(-10, 12, -2, 12, -3, -0.4, _wallMatC);
     wallBox(2, 12, 10, 12, -3, -0.4, _wallMatC);
@@ -569,12 +623,42 @@ window.UP = window.UP || {};
     roomFloor(14, 16, 24, 26, -3, _floorA);
     slab(14, 16, 24, 26, -0.2, 0, _wallMatC, false, true);
     wallBox(14, 16, 24, 16, -3, -0.2, _wallMatA);
-    wallBox(14, 26, 24, 26, -3, -0.2, _wallMatA);
+    wallBox(14, 26, 18, 26, -3, -0.2, _wallMatA);
+    wallBox(22, 26, 24, 26, -3, -0.2, _wallMatA);
     wallBox(24, 16, 24, 26, -3, -0.2, _wallMatA);
     wallBox(14, 16, 14, 18, -3, -0.2, _wallMatA); wallBox(14, 22, 14, 26, -3, -0.2, _wallMatA);
     roomLight(19, -0.6, 21, 0xb090ff, 0.7, true);
     sign('CONTAINMENT VAULT', 19, -0.7, 16.3, 0, 1.1, { size: 34, color: '#b090ff' });
     propBox(22.8, -3, 24.6, 1.0, 1.4, 1.0, _wallMatC);
+  }
+
+  /* ---------- pump gallery J ---------- */
+  function buildPumpGallery() {
+    const base = -3, top = -0.23;
+    const deck = new T.MeshStandardMaterial({ map: UP.Tex.metal(2.4, 2.4), color: 0x84939a, roughness: 0.59, metalness: 0.31 });
+    for (const [x1, z1, x2, z2] of [[-4.5, 36, 17.5, 46], [-2, 32, 2, 36], [17.5, 38.5, 22, 42.5], [18, 26, 22, 38.5]]) {
+      roomFloor(x1, z1, x2, z2, base, deck);
+      slab(x1, z1, x2, z2, top, -0.07, _wallMatC);
+    }
+    const partitions = [
+      [-4.5, 36, -2, 36], [2, 36, 17.5, 36], [-4.5, 36, -4.5, 46], [-4.5, 46, 17.5, 46],
+      [17.5, 36, 17.5, 38.5], [17.5, 42.5, 17.5, 46], [-2, 32, -2, 36], [2, 32, 2, 36],
+      [17.5, 38.5, 18, 38.5], [17.5, 42.5, 22, 42.5], [18, 26, 18, 38.5], [22, 26, 22, 42.5],
+    ];
+    for (const line of partitions) wallBox(...line, base, top, _wallMatC);
+    for (const x of [3.4, 8, 12.6]) {
+      propBox(x, base, 41.2, 1.75, 0.32, 2.9, _wallMatB);
+      addBoxCollider(x - 0.69, -2.68, 40.0, x + 0.69, -0.98, 42.4);
+    }
+    stationFootprint(M.stations.stamin, 0.91, 0.76, 2.06);
+    roomLight(0, -0.61, 34.0, 0xffae61, 0.82, false);
+    roomLight(1.7, -0.61, 40.0, 0xebad68, 1.1, false);
+    roomLight(11.7, -0.59, 42.85, 0x80c5ce, 1.05, false);
+    roomLight(19.75, -0.63, 32.1, 0x81b9dc, 0.82, false);
+    sign('PUMP GALLERY', 0, -0.65, 36.2, Math.PI, 1.13, { size: 42, color: '#f4c773' });
+    sign('VAULT RETURN', 17.22, -0.68, 40.45, -Math.PI / 2, 0.90, { size: 42, color: '#b5dfee' });
+    makeVent('pump-west', 'J', -3.26, base, 44.25);
+    makeVent('pump-east', 'J', 15.83, base, 44.4);
   }
 
   /* ---------- stairwell S + roof R ---------- */
@@ -645,6 +729,10 @@ window.UP = window.UP || {};
       ['pd3', 'ROOFTOP', 1500, true, -14, -25, 'x', 5, 'R', ['R'], 2, 2.2, -1, 7.2],
       ['pd2', 'CONTAINMENT VAULT', 1000, true, 14, 20, 'x', -3, 'G', ['FG', 'G'], 4, 2.6, -1, -0.2],
       ['service', 'SERVICE SHORTCUT', 750, true, 12.25, -14, 'z', 0, 'B', ['B', 'C'], 2.9, 2.65, -1, 3.8],
+      ['decon-storage', 'DECONTAMINATION', 700, false, 19.75, -3, 'z', 0, 'H', ['C', 'H'], 3.1, 2.62, 1, 3.0],
+      ['decon-generator', 'FORGE BULKHEAD', 750, true, 24, -18, 'z', 0, 'H', ['E', 'H'], 3.1, 2.65, -1, 3.6],
+      ['pump-access', 'PUMP GALLERY', 800, false, 0, 32, 'z', -3, 'J', ['F', 'J'], 4, 2.48, -1, -0.4],
+      ['pump-return', 'VAULT RETURN', 900, true, 20, 26, 'z', -3, 'G', ['G', 'J'], 4, 2.5, 1, -0.2],
     ];
     for (const d of defs) makeDoor(...d);
   }
@@ -717,6 +805,7 @@ window.UP = window.UP || {};
   };
 
   M.update = function (dt, time) {
+    UP.MapDetails.update(dt, M.powerOn && !M.blackout);
     for (const w of M.windows) {
       for (const p of w.planks) {
         if (!(p.repairT > 0)) continue;
@@ -763,6 +852,7 @@ window.UP = window.UP || {};
           d.passable = true;
           M.doorRevision++;
           d.lampMat.emissive.setHex(0x22ff44);
+          d.sign.map = d.openSign;
         }
         if (d.anim >= 1) d.dir = 0;
       }
@@ -786,6 +876,7 @@ window.UP = window.UP || {};
       d.collider.y1 = d.yBase;
       d.collider.y2 = d.yBase + d.h;
       d.lampMat.emissive.setHex(d.needsPower ? 0xff2222 : 0x886622);
+      d.sign.map = d.closedSign;
     }
     for (const w of M.windows) {
       w.count = 5; w.queue = 0;

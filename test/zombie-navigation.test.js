@@ -92,6 +92,46 @@ test('the service shortcut links the lab to storage without opening Security doo
   assert.ok(z.zc > -3);
 });
 
+test('the Decontamination loop links Storage and Generator through separate bulkheads', () => {
+  reset();
+  open('d2');
+  const z = zombies.spawnAtVent({ x: 19.75, y: 0, z: 0.38 }, 'runner', 5);
+  const decon = { x: 23.75, y: 0, z: -9.72 };
+  assert.equal(simulate(decon, null, 3), 0);
+  assert.equal(games.rooms.H.accessible, false);
+  open('decon-storage');
+  assert.ok(simulate(decon, hits => hits > 0, 12), JSON.stringify([z.x, z.y, z.zc]));
+  assert.equal(games.rooms.H.accessible, true);
+  assert.equal(games.rooms.E.accessible, false);
+
+  const generator = { x: 24, y: 0, z: -19.5 };
+  assert.equal(simulate(generator, null, 3), 0);
+  open('decon-generator');
+  assert.ok(simulate(generator, hits => hits > 0, 12), JSON.stringify([z.x, z.y, z.zc]));
+  assert.equal(games.rooms.E.accessible, true);
+  assert.equal(games.doors.find(door => door.id === 'pd1').opened, false);
+});
+
+test('Pump Gallery provides a second route to the vault without opening the original vault gate', () => {
+  reset();
+  open('d4');
+  const z = zombies.spawnAtVent({ x: 0, y: -3, z: 29.8 }, 'runner', 5);
+  const gallery = { x: 3.5, y: -3, z: 37.5 };
+  assert.equal(simulate(gallery, null, 3), 0);
+  assert.equal(games.rooms.J.accessible, false);
+  open('pump-access');
+  assert.ok(simulate(gallery, hits => hits > 0, 12), JSON.stringify([z.x, z.y, z.zc]));
+  assert.equal(games.rooms.J.accessible, true);
+
+  const vault = { x: 19.9, y: -3, z: 23.2 };
+  assert.equal(simulate(vault, null, 4), 0);
+  open('pump-return');
+  assert.ok(simulate(vault, hits => hits > 0, 21), JSON.stringify([z.x, z.y, z.zc]));
+  assert.equal(games.rooms.G.accessible, true);
+  assert.equal(games.doors.find(door => door.id === 'pd2').opened, false);
+  assert.equal(z.y, -3);
+});
+
 test('infected go around the lab bench without attacking through it', () => {
   reset();
   const z = zombies.spawnAtVent({ x: -6.2, y: 0, z: -16.65 }, 'regular', 4);

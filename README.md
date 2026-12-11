@@ -59,6 +59,18 @@ Storage. The Sentinel Burst wall buy sits inside that corridor. The Mystery
 Box can also roll Arc Relay, whose shots chain between nearby infected, and
 Cinder Lobber, whose shells bounce before detonating.
 
+Two loops expand the facility:
+
+- **Decontamination** connects Weapon Storage and Generator. The Storage gate
+  costs 700 points. The Generator bulkhead costs 750 and needs power.
+  Quick Hands and Pack-A-Punch are in this room.
+- **Pump Gallery** opens from Maintenance for 800 points. Its powered vault
+  return costs 900 and gives a second way into Containment. The gallery has
+  Stamin-Up and a heavy weapon wall buy.
+
+The Mystery Box starts in Main Laboratory and relocates to opened rooms,
+including Decontamination and Pump Gallery.
+
 ## Tech notes
 
 - Modular source in `js/` — map, zombies, player, machines, powerups, audio,

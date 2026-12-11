@@ -246,8 +246,7 @@ window.UP = window.UP || {};
         UP.HUD.eventBanner('EVENT: BONUS SUPPLY DROP — +200 POINTS', 3);
         break;
       case 'boxmove':
-        if (UP.Machines.box.uses > 0 && UP.Machines.box.state === 'closed') {
-          UP.Machines.forceRelocate();
+        if (UP.Machines.box.uses > 0 && UP.Machines.forceRelocate()) {
           UP.HUD.eventBanner('EVENT: ANOMALY — THE BOX HAS MOVED', 3);
         } else {
           UP.Player.addPoints(150);

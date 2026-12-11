@@ -149,10 +149,19 @@ window.UP = window.UP || {};
 
   /* ===================  MYSTERY BOX  =================== */
   const BOX_SPOTS = [
-    { x: 19, y: -3, z: 21.5 },   // containment vault
-    { x: -4, y: 0, z: -17 },     // laboratory
-    { x: 6, y: -3, z: 28 },      // tunnels
+    { x: -4, y: 0, z: -17, yaw: Math.PI, roomId: 'B' },
+    { x: 19, y: -3, z: 21.5, yaw: 0, roomId: 'G' },
+    { x: 6, y: -3, z: 28, yaw: -Math.PI / 2, roomId: 'F' },
+    { x: 18.18, y: 0, z: -8.25, yaw: Math.PI / 2, roomId: 'H' },
+    { x: 10.35, y: -3, z: 44.83, yaw: Math.PI, roomId: 'J' },
   ];
+
+  function setBoxSpot(index) {
+    const { x, y, z, yaw } = BOX_SPOTS[index];
+    MAC.box.spotIdx = index;
+    MAC.box.g.position.set(x, y, z);
+    MAC.box.g.rotation.y = yaw;
+  }
 
   function buildMysteryBox() {
     const model = UP.Equipment.buildReward('cache', 0x55cabb);
@@ -170,9 +179,8 @@ window.UP = window.UP || {};
     MAC.box = {
       g, lid, accent: model.accent, q, beam, spotIdx: 0, uses: 0,
       state: 'closed', t: 0, offerId: null, cycleT: 0, cycleN: 0, offerT: 0,
-      moveT: 0, fromSpot: null, toSpot: null,
     };
-    MAC.box.g.position.set(BOX_SPOTS[0].x, BOX_SPOTS[0].y, BOX_SPOTS[0].z);
+    setBoxSpot(0);
 
     MAC.interactables.push({
       dynamic: true,
@@ -427,12 +435,13 @@ window.UP = window.UP || {};
   /* ===================  build all  =================== */
   MAC.build = function (scene) {
     MAC.scene = scene;
+    const { forge, quick, stamin } = UP.Map.stations;
     buildPerkMachine(PERK_DEFS[0], 4.45, 0, -5.32, 0, false);     // revive — spawn (works w/o power)
     buildPerkMachine(PERK_DEFS[1], 12.5, 0, -27.1, 0);         // jug — lab
-    buildPerkMachine(PERK_DEFS[2], 20.9, 0, -2.2, 0);          // quick — storage
+    buildPerkMachine(PERK_DEFS[2], quick.x, quick.y, quick.z, quick.yaw);
     buildPerkMachine(PERK_DEFS[3], 27.0, 0, -19.4, -Math.PI / 2); // rapid — generator
     buildPerkMachine(PERK_DEFS[4], 23.2, -3, 17.2, 0);      // overcharge — vault
-    buildPerkMachine(PERK_DEFS[5], 7.6, -3, 30.9, Math.PI);     // stamin — tunnels
+    buildPerkMachine(PERK_DEFS[5], stamin.x, stamin.y, stamin.z, stamin.yaw);
     buildPerkMachine(PERK_DEFS[6], 12.0, 5, -26.8, 0);          // deadeye — roof
     buildPerkMachine(PERK_DEFS[7], -17.6, 0, -2.2, 0);          // scav — medical
 
@@ -444,9 +453,10 @@ window.UP = window.UP || {};
     buildWallBuy('sniper', 27.8, 0, -23, -Math.PI / 2);
     buildWallBuy('sentinel', 13.48, 0, -7.6, -Math.PI / 2);
     buildWallBuy('smg', -9.7, -3, 24, Math.PI / 2);
+    buildWallBuy('lmg', -4.22, -3, 38.8, Math.PI / 2);
 
     buildMysteryBox();
-    buildPap(21.0, 0, -21.5, Math.PI / 2);
+    buildPap(forge.x, forge.y, forge.z, forge.yaw);
     buildGenerator(23, 0, -23);
     buildArmor(-16.5, 0, 2.3, Math.PI);
     registerDoors();
@@ -464,7 +474,7 @@ window.UP = window.UP || {};
     const b = MAC.box;
     b.state = 'closed'; b.t = 0; b.uses = 0; b.offerId = null; b.spotIdx = 0;
     hideOffer();
-    b.g.position.set(BOX_SPOTS[0].x, BOX_SPOTS[0].y, BOX_SPOTS[0].z);
+    setBoxSpot(0);
     b.lid.rotation.x = 0;
     b.beam.intensity = 0.9;
     MAC.ambientT = 0;
@@ -580,16 +590,16 @@ window.UP = window.UP || {};
 
   function relocateBox() {
     const b = MAC.box;
-    let idx = b.spotIdx;
-    while (idx === b.spotIdx) idx = Math.floor(Math.random() * BOX_SPOTS.length);
-    b.spotIdx = idx;
-    b.g.position.set(BOX_SPOTS[idx].x, BOX_SPOTS[idx].y, BOX_SPOTS[idx].z);
+    const rooms = UP.Map.rooms;
+    const choices = BOX_SPOTS.flatMap((spot, index) => index !== b.spotIdx && rooms[spot.roomId].accessible ? [index] : []);
+    if (!choices.length) return false;
+    const index = UP.choice(choices);
+    setBoxSpot(index);
     UP.Audio.boxMoved();
-    UP.HUD.announce('THE BOX HAS MOVED', 2);
+    UP.HUD.announce(`MYSTERY BOX → ${rooms[BOX_SPOTS[index].roomId].name}`, 2);
+    return true;
   }
-  MAC.forceRelocate = function () {
-    if (MAC.box.state === 'closed') relocateBox();
-  };
+  MAC.forceRelocate = () => MAC.box.state === 'closed' && relocateBox();
 
   MAC.PERK_DEFS = PERK_DEFS;
   window.UP.Machines = MAC;
