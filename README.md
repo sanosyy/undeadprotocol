@@ -39,7 +39,8 @@ when the host dies.
 | Right Mouse | Aim down sights |
 | Shift | Sprint |
 | Space | Jump |
-| Ctrl | Crouch |
+| C / Ctrl | Hold to crouch |
+| C while sprinting | Slide |
 | R | Reload |
 | I | Inspect weapon |
 | 1 / 2 / Q / Wheel | Switch weapon |

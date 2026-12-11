@@ -13,7 +13,8 @@ window.UP = window.UP || {};
     vel: new T.Vector3(),
     yaw: 0, pitch: 0,
     onGround: true,
-    crouch: false, crouchT: 0,
+    crouch: false, crouchT: 0, slideT: 0,
+    slideDirection: new T.Vector2(),
     sprinting: false, stamina: 4, staminaMax: 4,
     health: 100, maxHealth: 100, armor: 0,
     lastHurt: -10,
@@ -33,7 +34,7 @@ window.UP = window.UP || {};
   };
 
   const EYE = 1.66, EYE_CROUCH = 1.06, RADIUS = 0.34;
-  const STEP_HEIGHT = 0.43;
+  const STEP_HEIGHT = 0.43, STAND_HEIGHT = 1.75, SLIDE_DURATION = 0.52;
 
   const keys = {};
   let mouseDX = 0, mouseDY = 0;
@@ -43,7 +44,7 @@ window.UP = window.UP || {};
     for (const key in keys) delete keys[key];
     mouseDX = mouseDY = 0;
     P.fireHeld = P.adsHeld = P.semiLatch = false;
-    P.burst = 0;
+    P.burst = P.slideT = 0;
     if (UP.Game) UP.Game._keyF = false;
   };
 
@@ -158,6 +159,12 @@ window.UP = window.UP || {};
         if (e.code === 'KeyI' && !e.repeat && P.reloading <= 0 && P.switching <= 0 && P.busy <= 0 && P.drinkT <= 0) {
           P.inspectT = P.inspectT > 0 ? 0 : 1.22;
         }
+        if (e.code === 'KeyC' && !e.repeat && P.sprinting && P.onGround && P.slideT <= 0 &&
+            !P.dead && Math.hypot(P.vel.x, P.vel.z) > 3.5) {
+          P.slideDirection.set(P.vel.x, P.vel.z).normalize();
+          P.slideT = SLIDE_DURATION;
+          P.stamina = Math.max(0, P.stamina - 0.38);
+        }
         if (e.code === 'Space' && P.onGround) { P.vel.y = 4.9; P.onGround = false; UP.Audio.jump(); }
       }
       if (e.code === 'Space' || e.code === 'Tab') e.preventDefault();
@@ -186,7 +193,7 @@ window.UP = window.UP || {};
 
   P.reset = function () {
     P.clearInput();
-    P.pos.set(0, 0, 2); P.vel.set(0, 0, 0);
+    P.placeOnFloor();
     P.yaw = Math.PI; P.pitch = 0;
     P.health = 100; P.maxHealth = 100; P.armor = 0;
     P.perks = {}; P.reviveUsed = false;
@@ -199,7 +206,7 @@ window.UP = window.UP || {};
     if (P.bottle) { P.viewRoot.remove(P.bottle); P.bottle = null; }
     UP.HUD.resetHitPoints();
     P.lastHurt = -10;
-    P.safeX = 0; P.safeZ = 2; P.safeY = 0;
+    P.crouch = false; P.crouchT = 0;
     for (let i = 0; i < 2; i++) {
       if (P.slots[i]) { removeWeaponModel(P.slots[i].model); P.slots[i] = null; }
     }
@@ -652,8 +659,31 @@ window.UP = window.UP || {};
   }
 
   /* ---------------- movement + collision ---------------- */
+  P.placeOnFloor = function (x = 0, y = 0, z = 2) {
+    P.pos.set(x, y, z);
+    P.vel.set(0, 0, 0);
+    P.onGround = true;
+    P.slideT = 0;
+    P.safeX = x; P.safeY = y; P.safeZ = z;
+  };
+
+  function recoverFooting() {
+    const { safeX: x, safeY: y, safeZ: z } = P;
+    const floor = y === undefined ? null : UP.Map.playableFloorAt(x, z, y + 0.03, y - 0.03);
+    if (floor !== null && !boxBlocked(x, z, floor, STAND_HEIGHT)) P.placeOnFloor(x, floor, z);
+    else P.placeOnFloor();
+  }
+
+  function canMoveTo(x, z, feet, h) {
+    const floor = UP.Map.playableFloorAt(x, z, feet + STEP_HEIGHT);
+    if (floor === null || boxBlocked(x, z, feet, h)) return false;
+    return floor <= feet || !boxBlocked(x, z, floor, h);
+  }
+
   function collideMove(dt) {
     const Map = UP.Map;
+    P.slideT = P.onGround ? Math.max(0, P.slideT - dt) : 0;
+    const sliding = P.slideT > 0;
     let speed = 4.3;
     if (P.crouch) speed = 2.1;
     else if (P.sprinting && P.stamina > 0) speed = 6.6;
@@ -670,9 +700,9 @@ window.UP = window.UP || {};
     const len = Math.hypot(ix, iz) || 1;
 
     // sprint state
-    P.sprinting = !!keys['ShiftLeft'] && iz < 0 && !P.crouch && P.stamina > 0.05 && !P.adsHeld;
+    P.sprinting = !sliding && !!keys['ShiftLeft'] && iz < 0 && !P.crouch && P.stamina > 0.05 && !P.adsHeld;
     if (P.sprinting) { P.stamina -= dt; if (P.stamina <= 0) { P.stamina = 0; P.sprinting = false; } }
-    else P.stamina = Math.min(P.staminaMax, P.stamina + dt * 1.2);
+    else if (!sliding) P.stamina = Math.min(P.staminaMax, P.stamina + dt * 1.2);
 
     const sin = Math.sin(P.yaw), cos = Math.cos(P.yaw);
     // forward = (-sin(yaw), -cos(yaw)), right = (cos(yaw), -sin(yaw))
@@ -681,55 +711,61 @@ window.UP = window.UP || {};
     const wz = (iz * cos - ix * sin) / len * speed;
 
     // desired velocity damping
-    P.vel.x = UP.damp(P.vel.x, moving ? wx : 0, 12, dt);
-    P.vel.z = UP.damp(P.vel.z, moving ? wz : 0, 12, dt);
+    if (sliding) {
+      const slideSpeed = UP.lerp(2.8, 9.4, P.slideT / SLIDE_DURATION);
+      P.vel.x = P.slideDirection.x * slideSpeed;
+      P.vel.z = P.slideDirection.y * slideSpeed;
+    } else {
+      P.vel.x = UP.damp(P.vel.x, moving ? wx : 0, 12, dt);
+      P.vel.z = UP.damp(P.vel.z, moving ? wz : 0, 12, dt);
+    }
     P.vel.y -= 15 * dt;
 
     // crouch height
-    P.crouch = !!keys['ControlLeft'];
-    P.crouchT = UP.damp(P.crouchT, P.crouch ? 1 : 0, 10, dt);
+    const wantsCrouch = sliding || keys['KeyC'] || keys['ControlLeft'] || keys['ControlRight'];
+    const crouchT = UP.damp(P.crouchT, wantsCrouch ? 1 : 0, sliding ? 18 : 10, dt);
+    if (wantsCrouch || !boxBlocked(P.pos.x, P.pos.z, P.pos.y, STAND_HEIGHT - crouchT * 0.65)) P.crouchT = crouchT;
+    P.crouch = wantsCrouch || P.crouchT > 0.5;
 
     // horizontal collision (axis separated)
-    const h = 1.75 - P.crouchT * 0.65;
+    const h = STAND_HEIGHT - P.crouchT * 0.65;
     const feet = P.pos.y;
     const nx = P.pos.x + P.vel.x * dt;
-    if (Map.hasPlayableFloor(nx, P.pos.z, feet, STEP_HEIGHT) && !boxBlocked(nx, P.pos.z, feet, h)) P.pos.x = nx;
+    if (canMoveTo(nx, P.pos.z, feet, h)) P.pos.x = nx;
     else P.vel.x *= 0.1;
     const nz = P.pos.z + P.vel.z * dt;
-    if (Map.hasPlayableFloor(P.pos.x, nz, feet, STEP_HEIGHT) && !boxBlocked(P.pos.x, nz, feet, h)) P.pos.z = nz;
+    if (canMoveTo(P.pos.x, nz, feet, h)) P.pos.z = nz;
     else P.vel.z *= 0.1;
+    if (sliding && Math.hypot(P.vel.x, P.vel.z) < 2) P.slideT = 0;
 
-    // vertical
-    const wasOnGround = P.onGround;
-    P.pos.y += P.vel.y * dt;
-    const gy = Map.floorHeightAt(P.pos.x, P.pos.z, feet, STEP_HEIGHT);
-    if (P.pos.y <= gy + 0.02) {
-      if (!P.onGround && P.vel.y < -3) UP.Audio.land();
-      P.pos.y = gy;
-      P.vel.y = 0;
-      P.onGround = true;
-    } else if (wasOnGround && P.vel.y <= 0 && P.pos.y - gy < 0.5) {
-      // walking down a ramp — snap to floor instead of micro-falling
-      P.pos.y = gy;
-      P.vel.y = 0;
-      P.onGround = true;
-    } else {
-      P.onGround = false;
+    // Vertical collision uses only authored floors. Keep a grounded checkpoint
+    // so a drop into a wall or prop cannot rewind to the same airborne pose.
+    const { x, z } = P.pos;
+    const floor = Map.playableFloorAt(x, z, feet + STEP_HEIGHT);
+    const nextY = feet + P.vel.y * dt;
+    const lands = P.vel.y <= 0 && floor !== null &&
+      nextY <= floor + (P.onGround ? STEP_HEIGHT : 0.02);
+    let targetY = lands ? floor : nextY;
+    if (floor === null) {
+      recoverFooting();
+      return;
     }
+    const blocked = boxBlocked(x, z, targetY, h);
+    if (blocked && P.vel.y > 0 && !boxBlocked(x, z, feet, h)) {
+      // Stop a jump at the ceiling and let gravity take over.
+      P.vel.y = 0;
+      targetY = feet;
+    } else if (blocked) {
+      recoverFooting();
+      return;
+    }
+    P.pos.y = targetY;
+    if (lands && !P.onGround && P.vel.y < -3) UP.Audio.land();
+    if (lands) P.vel.y = 0;
+    P.onGround = lands;
 
-    // safety net (same as the zombies have): if we somehow ended up wedged
-    // inside geometry — tight stairwell corners, door frames, wall seams —
-    // revert to the last position that was provably clear instead of
-    // leaving the player frozen until they press K
-    const h2 = 1.75 - P.crouchT * 0.65;
-    if (!Map.hasPlayableFloor(P.pos.x, P.pos.z, P.pos.y, STEP_HEIGHT) || boxBlocked(P.pos.x, P.pos.z, P.pos.y, h2)) {
-      if (P.safeX !== undefined) {
-        P.pos.x = P.safeX; P.pos.z = P.safeZ;
-        if (P.safeY !== undefined) P.pos.y = P.safeY;
-        P.vel.set(0, 0, 0);
-      }
-    } else {
-      P.safeX = P.pos.x; P.safeZ = P.pos.z; P.safeY = P.pos.y;
+    if (lands && !boxBlocked(x, z, floor, STAND_HEIGHT)) {
+      P.safeX = x; P.safeY = floor; P.safeZ = z;
     }
 
     // footsteps
@@ -764,7 +800,8 @@ window.UP = window.UP || {};
     if (active && !P.dead) collideMove(dt);
 
     // ADS
-    const wantAds = P.adsHeld && P.reloading <= 0 && P.switching <= 0 && P.drinkT <= 0 && P.inspectT <= 0 && !P.sprinting;
+    const wantAds = P.adsHeld && P.reloading <= 0 && P.switching <= 0 && P.drinkT <= 0 &&
+      P.inspectT <= 0 && !P.sprinting && P.slideT <= 0;
     P.ads = UP.damp(P.ads, wantAds ? 1 : 0, 12, dt);
 
     // reload timer

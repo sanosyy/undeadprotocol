@@ -359,9 +359,7 @@ window.UP = window.UP || {};
   G.tryUnstuck = function () {
     const P = UP.Player;
     if (G.unstuckCd > 0 || P.dead) return;
-    P.pos.set(0, 0, 2);
-    P.vel.set(0, 0, 0);
-    P.onGround = true;
+    P.placeOnFloor();
     G.unstuckCd = 120;
     UP.Audio.door({ x: 0, y: 1, z: 2 });
     UP.HUD.announce('RETURNED TO SPAWN', 1.6);

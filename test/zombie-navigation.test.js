@@ -108,6 +108,19 @@ test('player floor stays on the tunnel ramp and the west stairs without leaking 
   ]) assert.equal(games.hasPlayableFloor(x, z, y, step), expected, `${x}, ${y}, ${z}`);
 });
 
+test('the roof has one material surface and level floor rectangles meet without overlap', () => {
+  const ray = new THREE.Raycaster(new THREE.Vector3(1.7, 5.75, -21.5), new THREE.Vector3(0, -1, 0), 0, 1.5);
+  scene.updateMatrixWorld(true);
+  assert.equal(ray.intersectObjects(games.raycastStatics, false).length, 1);
+  const floors = games.walkSurfaces.filter(f => !f.axis);
+  floors.forEach((floor, i) => {
+    for (const other of floors.slice(i + 1)) {
+      assert.ok(floor.y !== other.y || floor.x1 >= other.x2 || floor.x2 <= other.x1 ||
+        floor.z1 >= other.z2 || floor.z2 <= other.z1, JSON.stringify([floor, other]));
+    }
+  });
+});
+
 test('the service shortcut links the lab to storage without opening Security doors', () => {
   reset();
   const z = zombies.spawnAtVent({ x: 12.25, y: 0, z: -16 }, 'runner', 5);

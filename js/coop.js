@@ -141,7 +141,7 @@
       $('btn-again').textContent = 'PLAY SOLO';
       startRun();
       if (room.role === 'guest') {
-        UP.Player.pos.x += 1.15;
+        UP.Player.placeOnFloor(1.15, 0, 2);
         UP.HUD.hidePrompt();
       }
     });
@@ -150,7 +150,7 @@
   function readPose(current, pose) {
     if (!Array.isArray(pose) || pose.length !== 7 || !pose.every(Number.isFinite)) return false;
     const [x, y, z] = pose;
-    if (!UP.Map.hasPlayableFloor(x, z, y, 0.8)) return false;
+    if (y > 9.5 || y < -3.5 || UP.Map.playableFloorAt(x, z, y + 0.8) === null) return false;
     current.pose = pose;
     current.lastPose = performance.now();
     return true;

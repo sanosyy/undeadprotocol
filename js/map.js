@@ -65,11 +65,11 @@ window.UP = window.UP || {};
     return m;
   }
 
-  function roomFloor(x1, z1, x2, z2, y, mat) {
+  function roomFloor(x1, z1, x2, z2, y, mat, thickness = 0.1) {
     const surface = { x1, z1, x2, z2, y };
     M.floors.push(surface);
     M.walkSurfaces.push(surface);
-    const m = slab(x1, z1, x2, z2, y - 0.1, y, mat, false, true);
+    const m = slab(x1, z1, x2, z2, y - thickness, y, mat, false, true);
     if (mat.map) {
       const uv = m.geometry.getAttribute('uv');
       const tileX = (x2 - x1) / 4, tileZ = (z2 - z1) / 4;
@@ -402,9 +402,9 @@ window.UP = window.UP || {};
     roomFloor(-2, -14, 2, -6, 0, _floorB);
     slab(-2, -14, 2, -6, 2.4, 2.6, _ceilMat, false, true);
     // AD corridor
-    wallBox(-10, -1, -6, -1, 0, 2.4, _wallMatB); wallBox(-10, 1, -6, 1, 0, 2.4, _wallMatB);
-    roomFloor(-10, -1, -6, 1, 0, _floorB);
-    slab(-10, -1, -6, 1, 2.4, 2.6, _ceilMat, false, true);
+    wallBox(-8, -1, -6, -1, 0, 2.4, _wallMatB); wallBox(-8, 1, -6, 1, 0, 2.4, _wallMatB);
+    roomFloor(-8, -1, -6, 1, 0, _floorB);
+    slab(-8, -1, -6, 1, 2.4, 2.6, _ceilMat, false, true);
     // AC corridor
     wallBox(6, -1, 10, -1, 0, 2.4, _wallMatB); wallBox(6, 1, 10, 1, 0, 2.4, _wallMatB);
     roomFloor(6, -1, 10, 1, 0, _floorB);
@@ -413,7 +413,7 @@ window.UP = window.UP || {};
     slab(14, -24, 18, -20, 2.6, 2.8, _ceilMat, false, true);
     // props: crates + lockers (kept clear of window vault landing zones)
     propBox(-4.5, 0, -4.5, 1.2, 0.9, 1.2, _floorD);
-    propBox(-3.9, 0, -4.7, 0.9, 1.6, 0.9, _wallMatC);
+    propBox(-3.05, 0, -4.7, 0.9, 1.6, 0.9, _wallMatC);
     propBox(3.85, 0, 2.55, 1.0, 1.0, 1.6, _floorD);
     propBox(3.9, 0, -5.5, 1.4, 1.9, 0.6, _wallMatC); // lockers against north wall
   }
@@ -435,17 +435,17 @@ window.UP = window.UP || {};
     wallBox(14, -28, 14, -24, 0, H, _wallMatA); wallBox(14, -20, 14, -14, 0, H, _wallMatA);
     // west wall (tall, stairwell doors)
     wallBox(-14, -28, -14, -26, 0, 6.4, _wallMatA);
-    wallBox(-14, -26, -14, -24, 0, 5.0, _wallMatA);   // below roof door
+    wallBox(-14, -26, -14, -24, 0, 4.98, _wallMatA);  // below roof door, recessed under the deck
     wallBox(-14, -26, -14, -24, 7.2, 8.5, _wallMatA); // above roof door
     wallBox(-14, -24, -14, -23, 0, 8.5, _wallMatA);
     wallBox(-14, -21, -14, -20, 0, 8.5, _wallMatA);
     wallBox(-14, -20, -14, -14, 0, H, _wallMatA);
-    // roof slab over lab (also its ceiling)
-    slab(-14, -28, 14, -14, 3.8, 5.0, _wallMatC, false, true);
+    // One slab serves as the lab ceiling and the rooftop's walkable floor.
+    roomFloor(-14, -28, 14, -14, 5, _wallMatC, 1.2);
     // BE corridor
     wallBox(14, -24, 18, -24, 0, 2.6, _wallMatB); wallBox(14, -20, 18, -20, 0, 2.6, _wallMatB);
     roomFloor(14, -24, 18, -20, 0, _floorB);
-    sign('MAIN LABORATORY', 0, 3.3, -14.2, 0, 1.3, { size: 40, color: '#9fd0a0' });
+    sign('MAIN LABORATORY', 0, 3.3, -14.19, Math.PI, 1.3, { size: 40, color: '#9fd0a0' });
     // lights
     roomLight(0, 3.5, -18, 0xd8f0e0, 0.8, true);
     roomLight(-9, 3.5, -24, 0xffd9a0, 0.8, false);
@@ -526,7 +526,7 @@ window.UP = window.UP || {};
     sign('MEDICAL BAY', -14, 2.6, -2.8, 0, 1.0, { size: 38, color: '#9fc0d0' });
     // beds
     for (const bx of [-18, -15.5]) {
-      propBox(bx, 0, 1.6, 1.1, 0.55, 2.4, new T.MeshStandardMaterial({ color: 0x9aa4ac, roughness: 0.7 }));
+      propBox(bx, 0, 1.34, 1.1, 0.55, 2.4, new T.MeshStandardMaterial({ color: 0x9aa4ac, roughness: 0.7 }));
     }
     propBox(-19.2, 0, -1.6, 1.0, 1.8, 0.6, _wallMatC); // cabinet
   }
@@ -693,7 +693,8 @@ window.UP = window.UP || {};
     rampFloor(-26, -24, -14, -20, 'x', -26, -14, 5, 0, _wallMatC);
     // solid base under the y5 landing — nobody can fall/walk underneath it,
     // and it blocks AI line-of-sight so zombies route around the corner, not across
-    propBox(-20, 0, -25, 12, 4.5, 2, _wallMatB, true);
+    slab(-25.85, -25.85, -14.15, -24, -0.015, 4.5, _wallMatB).castShadow = true;
+    addBoxCollider(-26, 0, -26, -14, 4.5, -24);
     // guard along the ramp's north edge, continuous with the block face so
     // there is no pocket to wedge into. It stops 1m short of the lab wall
     // (no visual overlap, roof door stays clear) and its top (5.2) keeps
@@ -706,13 +707,12 @@ window.UP = window.UP || {};
     roomLight(-17.5, 3.60, -22, 0xc0e0f5, 0.75, false);
     roomLight(-23.9, 6.45, -22.9, 0xc0e0f5, 0.86, false);
     sign('ROOFTOP ↑', -17.7, 2.98, -20.19, Math.PI, 0.82, { size: 40, color: '#acdce9' });
-    // roof slab is over the lab; railings on roof R
-    roomFloor(-14, -28, 14, -14, 5, _wallMatC);
+    // Existing lab walls guard part of the roof's west edge.
     const railMat = new T.MeshStandardMaterial({ color: 0x2c3238, roughness: 0.6, metalness: 0.5 });
     const rail = (x1, z1, x2, z2) => {
       wallBox(x1, z1, x2, z2, 5, 6.1, railMat);
     };
-    rail(-14, -28, -14, -26); rail(-14, -24, -14, -14);
+    rail(-14, -23, -14, -21); rail(-14, -20, -14, -14);
     rail(14, -28, 14, -14);
     rail(-14, -28, 14, -28);
     rail(-14, -14, 14, -14);
@@ -766,12 +766,18 @@ window.UP = window.UP || {};
     return UP.lerp(f.y0, f.y1, UP.clamp((at - f.from) / (f.to - f.from), 0, 1));
   }
 
-  M.hasPlayableFloor = function (x, z, feet, step) {
-    return M.walkSurfaces.some(f => {
-      if (x < f.x1 || x > f.x2 || z < f.z1 || z > f.z2) return false;
+  M.playableFloorAt = function (x, z, maxY, minY = -Infinity) {
+    let best = null;
+    for (const f of M.walkSurfaces) {
+      if (x < f.x1 || x > f.x2 || z < f.z1 || z > f.z2) continue;
       const height = surfaceHeight(f, x, z);
-      return height >= feet - 3.1 && height <= feet + step;
-    });
+      if (height >= minY && height <= maxY && (best === null || height > best)) best = height;
+    }
+    return best;
+  };
+
+  M.hasPlayableFloor = function (x, z, feet, step) {
+    return M.playableFloorAt(x, z, feet + step, feet - 3.1) !== null;
   };
 
   M.floorHeightAt = function (x, z, refY = 5, step = 1.5) {
