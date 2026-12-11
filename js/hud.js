@@ -12,12 +12,13 @@ window.UP = window.UP || {};
     dmgOpacity: 0, dmgTarget: 0,
     annT: 0, subT: 0, eventT: 0,
     hmT: 0,
+    awardT: 0, award: 0,
   };
 
   H.init = function () {
     const ids = ['hud', 'round-num', 'z-count', 'kill-count', 'points', 'pfloat', 'perk-list',
       'hp-fill', 'ar-fill', 'st-fill', 'wname', 'wtag', 'ammo-mag', 'ammo-res', 'loadout',
-      'crosshair', 'hitmarker', 'hs-pop', 'interact', 'announce', 'subann', 'event-banner',
+      'crosshair', 'hitmarker', 'combat-points', 'hs-pop', 'interact', 'announce', 'subann', 'event-banner',
       'boss-wrap', 'boss-fill', 'boss-name', 'pu-list', 'unstuck-ind', 'dmg', 'nuke-flash', 'scope',
       'ch-t', 'ch-b', 'ch-l', 'ch-r', 'ch-dot'];
     for (const id of ids) H.el[id] = $(id);
@@ -34,6 +35,17 @@ window.UP = window.UP || {};
     span.style.left = UP.rand(0, 60) + 'px';
     H.el.pfloat.appendChild(span);
     setTimeout(() => span.remove(), 1200);
+  };
+
+  H.hitPoints = function (amount) {
+    H.award = (H.awardT > 0.47 ? H.award : 0) + amount;
+    H.awardT = 0.7;
+    H.el['combat-points'].textContent = '+' + H.award;
+  };
+
+  H.resetHitPoints = function () {
+    H.award = H.awardT = 0;
+    H.el['combat-points'].style.opacity = '0';
   };
 
   /* ---------------- feedback ---------------- */
@@ -110,7 +122,7 @@ window.UP = window.UP || {};
         const ico = document.createElement('div');
         ico.className = 'perk-ico' + (d.id === 'revive' && P.reviveUsed ? ' used' : '');
         ico.textContent = d.letter;
-        ico.style.background = '#' + new THREE.Color(d.color).getStyle();
+        ico.style.background = new THREE.Color(d.color).getStyle();
         ico.title = d.name;
         list.appendChild(ico);
       }
@@ -182,6 +194,11 @@ window.UP = window.UP || {};
   }
 
   H.update = function (dt) {
+    if (H.awardT > 0) {
+      H.awardT = Math.max(0, H.awardT - dt);
+      H.el['combat-points'].style.opacity = Math.min(1, H.awardT * 4).toFixed(2);
+      H.el['combat-points'].style.transform = 'translateY(' + ((H.awardT - 0.7) * 26).toFixed(1) + 'px)';
+    }
     const P = UP.Player, G = UP.Game;
     // round
     setText('round-num', G.round);

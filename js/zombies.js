@@ -10,7 +10,7 @@ window.UP = window.UP || {};
     regular: { hp: 1.0, speed: 1.7, dmg: 20, scale: 1.0, skin: 0xb6b594, cloth: 0x667c76, bodyMult: 1.0 },
     runner:  { hp: 0.7, speed: 3.4, dmg: 15, scale: 0.95, skin: 0xb3a786, cloth: 0xa56343, bodyMult: 1.0 },
     armored: { hp: 1.9, speed: 1.85, dmg: 25, scale: 1.06, skin: 0xa5b19d, cloth: 0x5e7089, bodyMult: 0.6, vest: true },
-    crawler: { hp: 0.5, speed: 1.35, dmg: 12, scale: 0.62, skin: 0xb9b28d, cloth: 0x6c6452, bodyMult: 1.0, low: true },
+    crawler: { hp: 0.5, speed: 1.35, dmg: 12, scale: 0.92, skin: 0xb3a280, cloth: 0x766656, bodyMult: 1.0, low: true },
     exploder:{ hp: 0.65, speed: 2.75, dmg: 0, scale: 1.0, skin: 0xc2c14a, cloth: 0x6a6a2a, bodyMult: 1.0, explode: true },
     brute:   { hp: 2.2, speed: 1.5, dmg: 35, scale: 1.24, skin: 0x849472, cloth: 0x645260, bodyMult: 0.85, wide: true },
     boss:    { hp: 1.0, speed: 2.35, dmg: 50, scale: 1.21, skin: 0xae786a, wide: true, cloth: 0x525f73, bodyMult: 0.9, boss: true },
@@ -89,13 +89,13 @@ window.UP = window.UP || {};
     z.win = null; z.yaw = 0;
     z.stepT = 0; z.groanT = UP.rand(2, 6);
     z.phase = Math.random() * 10;
-    const style = cfg.boss ? 'boss' : cfg.vest ? 'armored' : cfg.explode ? 'exploder' : 'base';
+    const style = cfg.boss ? 'boss' : cfg.vest ? 'armored' : cfg.explode ? 'exploder' : cfg.low ? 'crawler' : 'base';
     const eye = lootGlow ? 0xffda55 : cfg.boss ? 0xa2dfed : cfg.explode ? 0xffa22d : 0xff7938;
     UP.ZombieModel.setStyle(z, style, cfg.skin, cfg.cloth, eye);
     const s = cfg.scale;
     const width = cfg.wide ? 1.13 : typeName === 'runner' ? 0.9 : 1;
-    z.group.scale.set(s * width, cfg.low ? s * 0.9 : s, s);
-    z.group.rotation.set(cfg.low ? 1.07 : 0, 0, 0, 'YXZ');
+    z.group.scale.set(s * width, s, s);
+    z.group.rotation.set(cfg.low ? 1.17 : 0, 0, 0, 'YXZ');
     z.group.visible = true;
     z.active = true;
     Z.alive.push(z);
@@ -265,9 +265,7 @@ window.UP = window.UP || {};
         if (w.count <= 0) startVault(z);
         else if (z.stateT > Math.max(0.68, 1.05 - z.round * 0.018)) {
           z.stateT = 0;
-          const plank = w.planks[--w.count];
-          plank.broken = true;
-          plank.mesh.visible = false;
+          UP.Map.breakBarricade(w);
           UP.Audio.plankBreak({ x: w.cx, y: 1, z: w.cz });
           if (game.onPlankBroken) game.onPlankBroken(w);
         }
@@ -465,11 +463,18 @@ window.UP = window.UP || {};
     }
 
     if (z.cfg.low) {
-      leftArm.rotation.x -= 0.54 - s * 0.27;
-      rightArm.rotation.x -= 0.54 + s * 0.27;
-      leftLeg.rotation.x -= 1.03;
-      rightLeg.rotation.x -= 1.05;
-      head.rotation.x -= 0.47;
+      const lunge = z.state === 'attack' ? UP.clamp(z.stateT / 0.36, 0, 1) : 0;
+      body.rotation.x = 0.08 - Math.abs(s) * 0.15;
+      leftArm.rotation.x = -1.54 + s * 0.68 - lunge * 0.38;
+      rightArm.rotation.x = -1.54 - s * 0.68 - lunge * 0.38;
+      leftElbow.rotation.x = -0.67 + s * 0.39;
+      rightElbow.rotation.x = -0.67 - s * 0.39;
+      leftLeg.rotation.x = -0.13 + s * 0.24;
+      rightLeg.rotation.x = -0.32 - s * 0.21;
+      leftKnee.rotation.x = 0.47 + c * 0.25;
+      rightKnee.rotation.x = 0.78 - c * 0.23;
+      head.rotation.x = -0.87 + c * 0.10;
+      z.group.position.y += 0.04 + Math.abs(s) * 0.04;
     } else if (moving && z.state !== 'vault') {
       z.group.position.y += Math.abs(s) * 0.034;
     }

@@ -14,7 +14,7 @@ load('utils');
 const UP = context.UP;
 UP.Tex = new Proxy({}, { get: () => () => new THREE.Texture() });
 UP.Audio = new Proxy({}, { get: () => () => {} });
-for (const module of ['navigation', 'map', 'zombie-model-data', 'zombie-model', 'zombies']) load(module);
+for (const module of ['equipment-surfaces', 'navigation', 'map-details', 'map', 'zombie-model-data', 'zombie-model', 'zombies']) load(module);
 
 const scene = new THREE.Scene();
 UP.Map.build(scene);
@@ -29,6 +29,7 @@ function reset() {
 
 function open(...ids) {
   for (const id of ids) games.openDoor(games.doors.find(door => door.id === id));
+  games.update(1.2, 0);
 }
 
 function simulate(pos, until, seconds = 25) {
@@ -36,6 +37,7 @@ function simulate(pos, until, seconds = 25) {
   const player = { pos, damage() { hits++; } };
   const game = { explosion() {}, onZombieKilled() {} };
   for (let frame = 0; frame < seconds * 60; frame++) {
+    games.update(1 / 60, frame / 60);
     zombies.update(1 / 60, player, game);
     if (until?.(hits)) return true;
   }
@@ -64,6 +66,30 @@ test('a locked bulkhead blocks the horde until opened', () => {
   open('d1');
   assert.ok(simulate({ x: 0, y: 0, z: -8.8 }, hits => hits > 0, 3));
   assert.ok(z.zc < -6);
+});
+
+test('bulkheads have collision while lifting and clear once the opening is tall enough', () => {
+  reset();
+  const door = games.doors.find(d => d.id === 'd1');
+  games.openDoor(door);
+  games.update(0.2, 0);
+  assert.ok(door.opened);
+  assert.equal(door.passable, false);
+  assert.ok(games.segmentBlocked(0, -5, 0, -7, 1.5, 1.5));
+  games.update(0.85, 1);
+  assert.equal(door.passable, true);
+  assert.ok(!games.segmentBlocked(0, -5, 0, -7, 1.5, 1.5));
+});
+
+test('the service shortcut links the lab to storage without opening Security doors', () => {
+  reset();
+  const z = zombies.spawnAtVent({ x: 12.25, y: 0, z: -16 }, 'runner', 5);
+  const target = { x: 12.25, y: 0, z: -0.9 };
+  assert.equal(simulate(target, null, 3), 0);
+  assert.ok(z.zc < -14.5);
+  open('service');
+  assert.ok(simulate(target, hits => hits > 0, 11), JSON.stringify([z.x, z.y, z.zc]));
+  assert.ok(z.zc > -3);
 });
 
 test('infected go around the lab bench without attacking through it', () => {
@@ -105,6 +131,21 @@ test('killing, recycling and reusing a barricade zombie releases exactly one slo
   assert.equal(window.queue, 0);
   assert.equal(zombies.spawnAtVent({ x: 1, y: 0, z: 0 }, 'armored', 6), z);
   assert.ok(simulate({ x: 0, y: 0, z: 0 }, hits => hits > 0, 3));
+});
+
+test('repaired planks can break again and keep the visible plank count in sync', () => {
+  reset();
+  const window = games.windows[0];
+  games.breakBarricade(window);
+  games.breakBarricade(window);
+  assert.equal(window.count, 3);
+  const plank = window.planks[4];
+  plank.broken = false; plank.mesh.visible = true;
+  window.count++;
+  games.breakBarricade(window);
+  assert.equal(window.count, 3);
+  assert.equal(window.planks.filter(p => p.mesh.visible).length, window.count);
+  assert.ok(games.splinters.some(s => s.mesh.visible));
 });
 
 test('the visible model uses a moving head and body hitbox after spawning', () => {

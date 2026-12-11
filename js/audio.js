@@ -264,6 +264,11 @@ window.UP = window.UP || {};
         A.tone({ freq: f * 2, dur: 0.1, type: 'sine', gain: 0.06, delay: i * 0.11 });
       });
     },
+    perkIdle(idx, pos) {
+      const [frequency, tail, type] = [[415, 515, 'sine'], [112, 91, 'triangle'], [288, 416, 'triangle'],
+        [148, 191, 'triangle'], [243, 379, 'sine'], [320, 564, 'sine'], [790, 690, 'sine'], [132, 104, 'triangle']][idx];
+      A.tone({ freq: frequency, end: tail, dur: 0.34, type, gain: 0.033, pos });
+    },
     papDone() {
       A.tone({ freq: 200, end: 800, dur: 0.5, type: 'sawtooth', gain: 0.25 });
       A.noise({ dur: 0.4, freq: 4000, type: 'highpass', gain: 0.15, delay: 0.1 });

@@ -22,12 +22,12 @@ PALETTE = {
     'skin': (0, 0xcacbbc), 'cheek': (0, 0xa7a89b), 'bone': (0, 0xe7dfb9),
     'cloth': (1, 0xbcbcbc), 'hem': (1, 0x767c80), 'fold': (1, 0xa7a9a5),
     'boot': (2, 0x242a30), 'sole': (2, 0x141a20), 'strap': (2, 0x36302b),
-    'mouth': (2, 0x2b211f), 'socket': (2, 0x382c26), 'scar': (2, 0x705149), 'metal': (2, 0x505f65),
+    'mouth': (2, 0x3c2927), 'socket': (2, 0x665245), 'scar': (2, 0x705149), 'metal': (2, 0x505f65),
     'plate': (2, 0x455561), 'edge': (2, 0x748e94), 'id': (2, 0xdec89e),
     'warning': (2, 0xd8813d), 'lens': (3, 0xffb75b),
 }
 MATERIALS = {}
-PARTS = {'base': [], 'armored': [], 'exploder': [], 'boss': []}
+PARTS = {'base': [], 'armored': [], 'exploder': [], 'boss': [], 'crawler': []}
 
 
 def blender_point(v):
@@ -112,13 +112,14 @@ def model():
         (-.019,1.795,.003,.065,.075)], 'skin', 1,
         accent=lambda layer, face: 'cheek' if layer < 2 or (layer + face) % 5 == 0 else 'skin')
     for sign, label in ((-1, 'Left'), (1, 'Right')):
-        piece(label + ' brow socket', (sign*.063,1.647,.151), (.083,.059,.04), 'socket', 1)
-        piece(label + ' ember eye', (sign*.062,1.647,.172), (.045,.019,.019), 'lens', 1)
-        piece(label + ' cheek ridge', (sign*.091,1.592,.149), (.055,.029,.045), 'cheek', 1)
+        piece(label + ' sunken socket', (sign*.059,1.644,.146), (.062,.032,.028), 'socket', 1)
+        piece(label + ' ember eye', (sign*.061,1.643,.162), (.026,.011,.011), 'lens', 1)
+        piece(label + ' brow ridge', (sign*.063,1.664,.148), (.079,.022,.033), 'cheek', 1)
+        piece(label + ' cheek ridge', (sign*.081,1.587,.145), (.058,.027,.043), 'cheek', 1)
         piece(label + ' ear', (sign*.12,1.62,.025), (.048,.072,.045), 'cheek', 1)
-    piece('Nose bridge', (.009,1.61,.168), (.045,.086,.06), 'bone', 1)
-    piece('Mouth', (.029,1.545,.158), (.123,.045,.033), 'mouth', 1)
-    piece('Teeth', (.027,1.554,.175), (.081,.013,.012), 'bone', 1)
+    piece('Nose bridge', (.009,1.608,.155), (.038,.078,.058), 'bone', 1)
+    piece('Mouth', (.025,1.545,.155), (.093,.026,.026), 'mouth', 1)
+    piece('Teeth', (.016,1.552,.166), (.042,.009,.008), 'bone', 1)
     mesh('Forehead scar', [(-.082,1.735,.119), (-.07,1.732,.122), (-.049,1.692,.15),
         (-.063,1.695,.149), (-.056,1.67,.152)], [(0,3,1), (1,3,2), (3,4,2)], ['scar']*3, 1, 'base')
 
@@ -163,6 +164,9 @@ def model():
     piece('Containment display', (0,1.265,.248), (.195,.077,.044), 'lens', variant='boss')
     piece('Volatile canister', (.003,1.126,.191), (.291,.291,.148), 'warning', variant='exploder')
     piece('Volatile indicator', (.003,1.15,.268), (.19,.079,.048), 'lens', variant='exploder')
+    piece('Crawler wrist wrap', (-.344,1.013,.02), (.154,.126,.121), 'hem', 6, variant='crawler')
+    piece('Crawler torn shoulder', (.308,1.390,.025), (.239,.173,.244), 'cheek', 3, variant='crawler')
+    piece('Crawler knee patch', (.154,.403,.096), (.171,.143,.059), 'strap', 9, variant='crawler')
 
 
 def export_section(parts):

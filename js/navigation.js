@@ -50,7 +50,7 @@
   // When baking, collect intersected doors so opening one just enables its links.
   function sweep(ax, ay, az, bx, by, bz, crossedDoors) {
     for (const box of bucketAt(blockers, ax, az)) {
-      if (box.door && box.door.opened) continue;
+      if (box.door && box.door.passable) continue;
       if (!UP.segHitsAABB3D(ax, ay, az, bx, by, bz, box)) continue;
       if (!crossedDoors || !box.door) return false;
       if (!crossedDoors.includes(box.door)) crossedDoors.push(box.door);
@@ -116,7 +116,7 @@
       for (let dz = -range; dz <= range; dz++) {
         for (const n of cells.get(key(ix + dx, iz + dz)) || []) {
           const d = (x - n.x) ** 2 + (z - n.z) ** 2 + 3 * (y - n.y) ** 2;
-          if (d >= score || Math.abs(n.y - y) > 2 || n.doors.some(door => !door.opened) || !usable(n)) continue;
+          if (d >= score || Math.abs(n.y - y) > 2 || n.doors.some(door => !door.passable) || !usable(n)) continue;
           best = n; score = d;
         }
       }
@@ -141,7 +141,7 @@
     while (read < write) {
       const id = queue[read++];
       for (const link of nodes[id].links) {
-        if (next[link.to] !== -1 || link.doors.some(door => !door.opened)) continue;
+        if (next[link.to] !== -1 || link.doors.some(door => !door.passable)) continue;
         next[link.to] = id;
         queue[write++] = link.to;
       }

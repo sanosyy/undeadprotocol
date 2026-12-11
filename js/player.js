@@ -29,6 +29,7 @@ window.UP = window.UP || {};
     viewRoot: null, // holds weapon models, attached to camera
     time: 0,
     dead: false,
+    drinkT: 0, bottle: null, burst: 0, inspectT: 0,
   };
 
   const EYE = 1.66, EYE_CROUCH = 1.06, RADIUS = 0.34;
@@ -41,19 +42,23 @@ window.UP = window.UP || {};
   function makeWeapon(defId, tier = 0) {
     const def = UP.Weapons.DEFS[defId];
     const st = UP.Weapons.stats(def, tier);
-    const model = UP.Weapons.buildModel(def, tier);
+    const model = UP.Weapons.buildModel(def, tier, true);
     P.viewRoot.add(model);
     model.visible = false;
-    model.position.set(0.24, -0.25, -0.48);
-    model.rotation.y = 0.05;
+    model.position.set(0.22, -0.205, -0.43);
     const sightY = model.userData.sightY || 0.06;
     return {
       def, tier, stats: st,
       mag: st.mag, reserve: st.reserve,
       model, muzzle: model.userData.muzzle,
-      basePos: new T.Vector3(0.24, -0.25, -0.48),
+      basePos: model.position.clone(),
       adsPos: new T.Vector3(0, -sightY, -0.36),
     };
+  }
+
+  function removeWeaponModel(model) {
+    P.viewRoot.remove(model);
+    model.userData.emitterMaterial?.dispose();
   }
 
   P.giveWeapon = function (defId, tier = 0) {
@@ -64,8 +69,7 @@ window.UP = window.UP || {};
     else if (P.slots[1] === null) slot = 1;
     else slot = P.cur; // replace current
     if (P.slots[slot]) {
-      P.scene.remove(P.slots[slot].model);
-      P.viewRoot.remove(P.slots[slot].model);
+      removeWeaponModel(P.slots[slot].model);
     }
     P.slots[slot] = makeWeapon(defId, tier);
     P.switchTo(slot, true);
@@ -75,14 +79,15 @@ window.UP = window.UP || {};
   P.upgradeWeapon = function (slot) {
     const w = P.slots[slot];
     if (!w) return null;
-    P.viewRoot.remove(w.model);
+    removeWeaponModel(w.model);
     w.tier += 1;
     w.stats = UP.Weapons.stats(w.def, w.tier);
     w.mag = w.stats.mag;
     w.reserve = Math.max(w.reserve, Math.round(w.stats.reserve * 0.5));
-    w.model = UP.Weapons.buildModel(w.def, w.tier);
+    w.model = UP.Weapons.buildModel(w.def, w.tier, true);
+    w.muzzle = w.model.userData.muzzle;
     w.model.visible = false;
-    w.basePos = new T.Vector3(0.24, -0.25, -0.48);
+    w.model.position.copy(w.basePos);
     w.adsPos = new T.Vector3(0, -(w.model.userData.sightY || 0.06), -0.36);
     P.viewRoot.add(w.model);
     if (P.cur === slot) w.model.visible = true;
@@ -97,7 +102,19 @@ window.UP = window.UP || {};
   };
 
   /* Pack-A-Punch: blocks firing & dips the model for t seconds. */
-  P.beginPap = function (t) { P.busy = t; };
+  P.beginPap = function (t) { P.busy = t; P.burst = 0; P.reloading = 0; };
+
+  const DRINK_DURATION = 1.05;
+  P.beginDrink = function (color) {
+    if (P.bottle) P.viewRoot.remove(P.bottle);
+    P.bottle = UP.Equipment.buildDrink(color);
+    P.bottle.visible = false;
+    P.viewRoot.add(P.bottle);
+    P.drinkT = DRINK_DURATION;
+    P.reloading = 0;
+    P.burst = 0;
+    P.inspectT = 0;
+  };
 
   P.switchTo = function (slot, force = false) {
     if (slot === P.cur && !force) return;
@@ -106,6 +123,8 @@ window.UP = window.UP || {};
     P.switching = 0.32;
     P._switchTarget = slot;
     P.reloading = 0;
+    P.burst = 0;
+    P.inspectT = 0;
     UP.Audio.weaponSwitch();
   };
 
@@ -127,6 +146,9 @@ window.UP = window.UP || {};
         if (e.code === 'Digit1') P.switchTo(0);
         if (e.code === 'Digit2') P.switchTo(1);
         if (e.code === 'KeyQ') P.switchTo(P.cur === 0 ? 1 : 0);
+        if (e.code === 'KeyI' && !e.repeat && P.reloading <= 0 && P.switching <= 0 && P.busy <= 0 && P.drinkT <= 0) {
+          P.inspectT = P.inspectT > 0 ? 0 : 1.22;
+        }
         if (e.code === 'Space' && P.onGround) { P.vel.y = 4.9; P.onGround = false; UP.Audio.jump(); }
       }
       if (e.code === 'Space' || e.code === 'Tab') e.preventDefault();
@@ -163,10 +185,13 @@ window.UP = window.UP || {};
     P.staminaMax = 4; P.stamina = 4;
     P.dead = false;
     P.reloading = 0; P.switching = 0; P.ads = 0; P.fireHeld = false; P.busy = 0;
+    P.drinkT = 0; P.burst = 0; P.inspectT = 0;
+    if (P.bottle) { P.viewRoot.remove(P.bottle); P.bottle = null; }
+    UP.HUD.resetHitPoints();
     P.lastHurt = -10;
     P.safeX = 0; P.safeZ = 2; P.safeY = 0;
     for (let i = 0; i < 2; i++) {
-      if (P.slots[i]) { P.viewRoot.remove(P.slots[i].model); P.slots[i] = null; }
+      if (P.slots[i]) { removeWeaponModel(P.slots[i].model); P.slots[i] = null; }
     }
     P.cur = 0;
     P.giveWeapon('m1911', 0);
@@ -177,9 +202,11 @@ window.UP = window.UP || {};
   /* ---------------- points ---------------- */
   P.addPoints = function (n, silent = false) {
     const mult = UP.Game.effects.DOUBLE > 0 ? 2 : 1;
-    P.points += n * mult;
-    P.pointsEarned += n * mult;
-    if (!silent) UP.HUD.floatPoints(n * mult);
+    const earned = n * mult;
+    P.points += earned;
+    P.pointsEarned += earned;
+    if (!silent) UP.HUD.floatPoints(earned);
+    return earned;
   };
   P.spend = function (n) {
     if (P.points < n) return false;
@@ -221,10 +248,13 @@ window.UP = window.UP || {};
   /* ---------------- reload ---------------- */
   function startReload() {
     const w = P.curWeapon();
-    if (!w || P.reloading > 0 || P.switching > 0) return;
+    if (!w || P.reloading > 0 || P.switching > 0 || P.drinkT > 0 || P.busy > 0) return;
     if (w.mag >= w.stats.mag || w.reserve <= 0) return;
     P.reloading = w.def.reload * (P.perks.quick ? 0.55 : 1);
     P.reloadDur = P.reloading;
+    P.reloadRounds = Math.min(w.stats.mag - w.mag, w.reserve);
+    P.burst = 0;
+    P.inspectT = 0;
     UP.Audio.reload(w.def.sound);
   }
   function finishReload(w) {
@@ -241,22 +271,22 @@ window.UP = window.UP || {};
 
   P.tryFire = function (dt) {
     const w = P.curWeapon();
-    if (!w || P.reloading > 0 || P.switching > 0 || P.dead || P.busy > 0) return;
+    if (!w || P.reloading > 0 || P.switching > 0 || P.dead || P.busy > 0 || P.drinkT > 0) return;
     const st = w.stats;
-    const auto = w.def.auto;
-    if (!P.fireHeld) return;
-    if (!auto && P.semiLatch) return;
+    if (!P.burst && (!P.fireHeld || (!w.def.auto && P.semiLatch))) return;
     if (P.time < P.nextShot) return;
     if (w.mag <= 0) {
+      P.burst = 0;
       UP.Audio.dry();
       P.nextShot = P.time + 0.25;
       P.semiLatch = true;
       startReload();
       return;
     }
+    if (w.def.burst) P.burst = P.burst ? P.burst - 1 : Math.min(w.def.burst - 1, w.mag - 1);
     P.semiLatch = true;
     const rpm = st.rpm * (P.perks.rapid ? 1.3 : 1);
-    P.nextShot = P.time + 60 / rpm;
+    P.nextShot = P.time + 60 / rpm + (w.def.burst && P.burst === 0 ? 0.19 : 0);
     w.mag--;
 
     const pellets = w.def.pellets || 1;
@@ -282,8 +312,11 @@ window.UP = window.UP || {};
     P.recoilP += kick * UP.rand(0.8, 1.3);
     P.recoilY += kick * UP.rand(-0.4, 0.4);
     P.kickBack = Math.min(P.kickBack + 0.045, 0.09);
+    P.inspectT = 0;
+    UP.Equipment.startShot(w.model);
     UP.Audio.shoot(w.def.sound);
     muzzleFlash(muzzleWorld);
+    muzzleAftermath(w, muzzleWorld);
     UP.Zombies.alert(P.pos.x, P.pos.z, 28);
   };
 
@@ -311,7 +344,7 @@ window.UP = window.UP || {};
         UP.Audio.hitTick(ud.part === 'head');
         UP.HUD.hitmarker(ud.part === 'head', killed);
         if (ud.part === 'head' && killed) UP.HUD.headshotPop();
-        P.addPoints(10);
+        UP.HUD.hitPoints(P.addPoints(10, true));
         impactFX(h.point, true, ud.part === 'head');
         if (killed) UP.Game.onZombieKilled(z, ud.part === 'head', false, w);
         result = { zombie: z, part: ud.part };
@@ -329,62 +362,101 @@ window.UP = window.UP || {};
     return result;
   }
 
-  /* ---------------- projectiles (raygun, plasma, launcher) ---------------- */
+  /* ---------------- projectiles ---------------- */
   const projectiles = [];
+  const projectileModels = new Map();
+  const projectileRay = new T.Raycaster();
+  const Y_AXIS = new T.Vector3(0, 1, 0);
+
   function fireProjectile(w, origin, dir, muzzleWorld) {
-    let mesh;
-    if (w.def.rocket) {
-      mesh = new T.Mesh(new T.CylinderGeometry(0.05, 0.05, 0.3, 8),
-        new T.MeshStandardMaterial({ color: 0x333333, emissive: w.def.projColor, emissiveIntensity: 0.6 }));
-      mesh.rotation.x = Math.PI / 2;
-    } else {
-      mesh = new T.Mesh(new T.SphereGeometry(0.09, 8, 6),
-        new T.MeshStandardMaterial({ color: w.def.projColor, emissive: w.def.projColor, emissiveIntensity: 2.2 }));
+    const def = w.def;
+    if (!projectileModels.has(def.id)) {
+      let geometry;
+      if (def.rocket || def.fuse) geometry = new T.CylinderGeometry(def.fuse ? 0.094 : 0.05, 0.065, 0.25, 8);
+      else if (def.chain) geometry = new T.OctahedronGeometry(0.12);
+      else geometry = new T.SphereGeometry(0.085, 8, 6);
+      const material = new T.MeshStandardMaterial({ color: def.rocket || def.fuse ? 0x565455 : def.projColor,
+        emissive: def.projColor, emissiveIntensity: def.fuse ? 0.36 : 0.7 });
+      projectileModels.set(def.id, { geometry, material });
     }
-    const light = new T.PointLight(w.def.projColor, 0.8, 5);
-    mesh.add(light);
+    const { geometry, material } = projectileModels.get(def.id);
+    const mesh = new T.Mesh(geometry, material);
     mesh.position.copy(muzzleWorld);
+    const vel = dir.clone().multiplyScalar(22).add(origin).sub(muzzleWorld).normalize().multiplyScalar(def.projSpeed);
+    if (def.fuse) vel.y += 3.65;
+    if (def.rocket || def.fuse) mesh.quaternion.setFromUnitVectors(Y_AXIS, vel.clone().normalize());
     P.scene.add(mesh);
-    projectiles.push({
-      mesh, def: w.def, tier: w.stats,
-      vel: dir.clone().multiplyScalar(w.def.projSpeed),
-      t: 4, splashDmg: w.stats.dmg,
-    });
+    projectiles.push({ mesh, weapon: w, def, vel, t: def.fuse || 4,
+      damage: w.stats.dmg * (P.perks.dblDmg ? 1.5 : 1), tier: w.tier });
+  }
+
+  function projectileHit(p, zombie, part, damage) {
+    const killed = UP.Zombies.damage(zombie, damage, part, 1);
+    UP.Audio.hitTick(part === 'head');
+    UP.HUD.hitmarker(part === 'head', killed);
+    UP.HUD.hitPoints(P.addPoints(10, true));
+    if (killed) UP.Game.onZombieKilled(zombie, part === 'head', false, p.weapon);
+  }
+
+  function arcChain(p, zombie, point) {
+    const visited = new Set([zombie]);
+    for (let i = 0; i < p.def.chain; i++) {
+      let nearest = null, best = 4.9;
+      for (const next of UP.Zombies.alive) {
+        if (next.dead || visited.has(next) || Math.abs(next.y - zombie.y) > 1.65) continue;
+        const d = Math.hypot(next.x - point.x, next.zc - point.z);
+        const y = next.y + (next.cfg.low ? 0.43 : 1.08);
+        if (d < best && !UP.Map.segmentBlocked(point.x, point.z, next.x, next.zc, point.y, y)) {
+          best = d;
+          nearest = next;
+        }
+      }
+      if (!nearest) break;
+      const end = new T.Vector3(nearest.x, nearest.y + (nearest.cfg.low ? 0.43 : 1.08), nearest.zc);
+      tracer(point, end, p.def.projColor);
+      projectileHit(p, nearest, 'body', p.damage * 0.67 ** (i + 1));
+      visited.add(nearest);
+      zombie = nearest;
+      point = end;
+    }
   }
 
   function updateProjectiles(dt) {
+    if (!projectiles.length) return;
+    const targets = UP.Zombies.hitMeshes().concat(UP.Map.raycastStatics);
     for (let i = projectiles.length - 1; i >= 0; i--) {
       const p = projectiles[i];
       p.t -= dt;
       if (p.def.gravity) p.vel.y -= p.def.gravity * dt;
-      const step = p.vel.clone().multiplyScalar(dt);
-      p.mesh.position.add(step);
       const pos = p.mesh.position;
-      let boom = p.t <= 0 || pos.y < UP.Map.floorHeightAt(pos.x, pos.z, pos.y);
-      if (!boom) {
-        // zombie proximity
-        for (const z of UP.Zombies.alive) {
-          if (z.dead) continue;
-          const d = UP.dist2(pos.x, pos.z, z.x, z.zc);
-          if (d < 0.7 && Math.abs(pos.y - (z.y + 1)) < 1.6) {
-            // direct hit
-            const killed = UP.Zombies.damage(z, p.splashDmg * 1.2, 'body', 1);
-            UP.Audio.hitTick(false);
-            if (killed) UP.Game.onZombieKilled(z, false, false, null);
-            boom = true;
-            break;
-          }
+      const step = p.vel.clone().multiplyScalar(dt);
+      projectileRay.set(pos, step.clone().normalize());
+      projectileRay.far = step.length();
+      const hit = projectileRay.intersectObjects(targets, false).find(entry => !entry.object.userData.z?.dead);
+      let finish = p.t <= 0;
+      if (hit) {
+        pos.copy(hit.point);
+        const { z, part } = hit.object.userData;
+        if (z) {
+          projectileHit(p, z, part, p.damage);
+          if (p.def.chain) arcChain(p, z, pos.clone());
+          finish = true;
+        } else if (p.def.fuse && hit.face && !finish) {
+          const normal = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+          pos.addScaledVector(normal, 0.018);
+          p.vel.reflect(normal).multiplyScalar(0.60);
+        } else finish = true;
+      } else {
+        pos.add(step);
+        if (pos.y < UP.Map.floorHeightAt(pos.x, pos.z, pos.y - 1.15)) {
+          finish = true;
         }
       }
-      if (!boom) {
-        // wall hit — cheap point test
-        const pb = { x1: pos.x - 0.15, y1: pos.y - 0.15, z1: pos.z - 0.15, x2: pos.x + 0.15, y2: pos.y + 0.15, z2: pos.z + 0.15 };
-        for (const c of UP.Map.colliders) {
-          if (UP.boxOverlap(pb, c)) { boom = true; break; }
+      if (p.def.rocket || p.def.fuse) p.mesh.quaternion.setFromUnitVectors(Y_AXIS, p.vel.clone().normalize());
+      if (finish) {
+        if (p.def.splash) {
+          UP.Game.explosion(pos, p.def.splash.r, p.def.splash.dmg * (p.tier >= 1 ? 1.5 : 1), false, p.def.projColor);
         }
-      }
-      if (boom) {
-        UP.Game.explosion(pos, p.def.splash.r, p.def.splash.dmg * (p.tier.tier >= 1 ? 1.5 : 1), false, p.def.projColor);
         P.scene.remove(p.mesh);
         projectiles.splice(i, 1);
       }
@@ -396,15 +468,45 @@ window.UP = window.UP || {};
   }
 
   /* ---------------- FX (pooled) ---------------- */
-  let flashes = [], tracers = [], impacts = [], flashLight;
+  const FLASH_DURATION = 0.032;
+  const FLASH_OPACITY = 0.4;
+  const flashes = [], tracers = [], impacts = [], smoke = [], casings = [];
   function initFX() {
-    flashLight = new T.PointLight(0xffc76a, 0, 9, 2);
-    P.scene.add(flashLight);
-    const flashMat = new T.MeshBasicMaterial({ color: 0xffd9a0, transparent: true, opacity: 0, depthWrite: false, side: T.DoubleSide });
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 32;
+    const ctx = canvas.getContext('2d');
+    const fade = ctx.createRadialGradient(16, 16, 0, 16, 16, 15);
+    fade.addColorStop(0, '#fff1c8');
+    fade.addColorStop(0.27, 'rgba(255, 166, 83, .77)');
+    fade.addColorStop(1, 'rgba(241, 88, 22, 0)');
+    ctx.fillStyle = fade;
+    ctx.fillRect(0, 0, 32, 32);
+    const map = new T.CanvasTexture(canvas);
+    map.encoding = T.sRGBEncoding;
+    const flashMat = new T.SpriteMaterial({ map, transparent: true, opacity: 0, depthWrite: false });
     for (let i = 0; i < 3; i++) {
-      const m = new T.Mesh(new T.PlaneGeometry(0.5, 0.5), flashMat.clone());
+      const m = new T.Sprite(flashMat.clone());
       m.visible = false; P.scene.add(m);
-      flashes.push({ mesh: m, t: 0 });
+      flashes.push({ mesh: m, t: 0, fresh: false });
+    }
+    const hazeCanvas = document.createElement('canvas');
+    hazeCanvas.width = hazeCanvas.height = 48;
+    const hazeCtx = hazeCanvas.getContext('2d');
+    const haze = hazeCtx.createRadialGradient(24, 24, 0, 24, 24, 24);
+    haze.addColorStop(0, 'rgba(199,211,214,.52)');
+    haze.addColorStop(1, 'rgba(169,187,193,0)');
+    hazeCtx.fillStyle = haze;
+    hazeCtx.fillRect(0, 0, 48, 48);
+    const hazeMap = new T.CanvasTexture(hazeCanvas);
+    const brass = new T.MeshStandardMaterial({ color: 0x8f6540, metalness: 0.57, roughness: 0.4 });
+    const emptyTube = new T.CylinderGeometry(0.009, 0.010, 0.043, 8);
+    for (let i = 0; i < 13; i++) {
+      const puff = new T.Sprite(new T.SpriteMaterial({ map: hazeMap, opacity: 0, transparent: true, depthWrite: false }));
+      const casing = new T.Mesh(emptyTube, brass);
+      puff.visible = casing.visible = false;
+      P.scene.add(puff, casing);
+      smoke.push({ mesh: puff, t: 0 });
+      casings.push({ mesh: casing, t: 0, velocity: new T.Vector3(), landed: false });
     }
     for (let i = 0; i < 10; i++) {
       const g = new T.BufferGeometry();
@@ -422,22 +524,40 @@ window.UP = window.UP || {};
   }
 
   function muzzleFlash(pos) {
-    flashLight.position.copy(pos);
-    flashLight.intensity = 2.6;
     const f = flashes.find(f => f.t <= 0) || flashes[0];
-    f.t = 0.05;
+    f.t = FLASH_DURATION;
+    f.fresh = true;
     f.mesh.visible = true;
     f.mesh.position.copy(pos);
-    f.mesh.material.opacity = 0.9;
-    f.mesh.rotation.z = Math.random() * Math.PI;
-    const s = UP.rand(0.7, 1.2);
-    f.mesh.scale.set(s, s, s);
-    f.mesh.quaternion.copy(P.camera.quaternion);
+    f.mesh.material.opacity = FLASH_OPACITY;
+    f.mesh.material.rotation = Math.random() * Math.PI;
+    const size = UP.rand(0.095, 0.13);
+    f.mesh.scale.set(size, size, 1);
   }
-  function tracer(from, to) {
+  function muzzleAftermath(w, pos) {
+    const dust = smoke.find(item => item.t <= 0);
+    if (dust) {
+      dust.t = 0.31;
+      dust.mesh.position.copy(pos);
+      dust.mesh.visible = true;
+      dust.mesh.material.opacity = 0.1;
+      dust.mesh.scale.set(0.074, 0.074, 1);
+    }
+    if (w.def.projectile) return;
+    const casing = casings.find(item => item.t <= 0);
+    if (!casing) return;
+    casing.t = 0.72;
+    casing.landed = false;
+    casing.mesh.visible = true;
+    casing.mesh.position.copy(w.model.localToWorld(new T.Vector3(0.046, 0.032, -0.11)));
+    casing.velocity.set(1.14, 0.97, 0.33).applyQuaternion(P.camera.quaternion);
+    casing.mesh.scale.setScalar(w.def.kind === 'shotgun' ? 1.54 : 1);
+  }
+  function tracer(from, to, color = 0xffe9b0) {
     const tr = tracers.find(t => t.t <= 0) || tracers[0];
     tr.t = 0.07;
     tr.line.visible = true;
+    tr.line.material.color.setHex(color);
     tr.line.material.opacity = 0.55;
     const a = tr.line.geometry.attributes.position.array;
     a[0] = from.x; a[1] = from.y; a[2] = from.z;
@@ -458,9 +578,34 @@ window.UP = window.UP || {};
   }
 
   function updateFX(dt) {
-    flashLight.intensity = Math.max(0, flashLight.intensity - dt * 40);
+    for (const p of smoke) {
+      if (p.t <= 0) continue;
+      p.t -= dt;
+      p.mesh.material.opacity = Math.max(0, p.t / 0.31) * 0.10;
+      const size = 0.072 + (0.31 - p.t) * 0.19;
+      p.mesh.scale.set(size, size, 1);
+      p.mesh.position.y += dt * 0.15;
+      if (p.t <= 0) p.mesh.visible = false;
+    }
+    for (const c of casings) {
+      if (c.t <= 0) continue;
+      c.t -= dt;
+      if (!c.landed) {
+        c.velocity.y -= dt * 9.8;
+        const pos = c.mesh.position;
+        pos.addScaledVector(c.velocity, dt);
+        const floor = UP.Map.floorHeightAt(pos.x, pos.z, pos.y - 1.25);
+        if (pos.y < floor + 0.018) { pos.y = floor + 0.018; c.landed = true; }
+        c.mesh.rotation.set(c.t * 15, c.t * 9, c.t * 18);
+      }
+      if (c.t <= 0) c.mesh.visible = false;
+    }
     for (const f of flashes) {
-      if (f.t > 0) { f.t -= dt; f.mesh.material.opacity = Math.max(0, f.t / 0.05) * 0.9; if (f.t <= 0) f.mesh.visible = false; }
+      if (f.fresh) { f.fresh = false; continue; }
+      if (f.t <= 0) continue;
+      f.t -= dt;
+      f.mesh.material.opacity = Math.max(0, f.t / FLASH_DURATION) * FLASH_OPACITY;
+      if (f.t <= 0) f.mesh.visible = false;
     }
     for (const tr of tracers) {
       if (tr.t > 0) { tr.t -= dt; tr.line.material.opacity = Math.max(0, tr.t / 0.07) * 0.55; if (tr.t <= 0) tr.line.visible = false; }
@@ -586,11 +731,13 @@ window.UP = window.UP || {};
     if (active && !P.dead) collideMove(dt);
 
     // ADS
-    const wantAds = P.adsHeld && P.reloading <= 0 && P.switching <= 0 && !P.sprinting;
+    const wantAds = P.adsHeld && P.reloading <= 0 && P.switching <= 0 && P.drinkT <= 0 && P.inspectT <= 0 && !P.sprinting;
     P.ads = UP.damp(P.ads, wantAds ? 1 : 0, 12, dt);
 
     // reload timer
     P.busy = Math.max(0, P.busy - dt);
+    if (P.drinkT > 0) P.drinkT = Math.max(0, P.drinkT - dt);
+    if (P.inspectT > 0) P.inspectT = Math.max(0, P.inspectT - dt);
     if (P.reloading > 0) {
       P.reloading -= dt;
       if (P.reloading <= 0) { P.reloading = 0; finishReload(P.curWeapon()); }
@@ -599,7 +746,11 @@ window.UP = window.UP || {};
       P.switching -= dt;
       if (P.switching <= 0.16 && P._switchTarget !== undefined) {
         const w = P.curWeapon();
-        if (w) w.model.visible = false;
+        if (w) {
+          w.model.userData.shot = 10;
+          UP.Equipment.animateWeapon(w.model, 0);
+          w.model.visible = false;
+        }
         P.cur = P._switchTarget;
         const nw = P.curWeapon();
         if (nw) nw.model.visible = true;
@@ -626,24 +777,31 @@ window.UP = window.UP || {};
 
     /* weapon model animation */
     const w = P.curWeapon();
+    const sip = P.drinkT > 0 ? Math.sin(Math.PI * (1 - P.drinkT / DRINK_DURATION)) : 0;
+    if (P.bottle) {
+      P.bottle.visible = P.drinkT > 0;
+      P.bottle.position.set(0.27 - sip * 0.17, -0.40 + sip * 0.30, -0.38 + sip * 0.13);
+      P.bottle.rotation.set(-sip * 1.72, sip * 0.3, -sip * 0.42);
+      P.bottle.scale.setScalar(0.82);
+    }
     if (w) {
       const target = P.ads > 0.5 ? w.adsPos : w.basePos;
       const lower = P.switching > 0 ? Math.min(P.switching * 2.2, 1) : 0;
       const busyDip = P.busy > 0 ? 0.22 : 0;
-      const reloadDip = P.reloading > 0 ? Math.sin((1 - P.reloading / Math.max(P.reloadDur, 0.01)) * Math.PI) : 0;
+      const reload = P.reloading > 0 ? 1 - P.reloading / P.reloadDur : 0;
+      const reloadDip = Math.sin(reload * Math.PI);
+      const inspection = P.inspectT > 0 ? Math.sin(Math.PI * P.inspectT / 1.22) : 0;
       w.model.position.set(
-        UP.damp(w.model.position.x, target.x, 12, dt),
-        UP.damp(w.model.position.y, target.y - lower * 0.35 - busyDip - reloadDip * 0.14 + bobY * 0.6, 12, dt),
+        UP.damp(w.model.position.x, target.x - inspection * 0.13, 12, dt),
+        UP.damp(w.model.position.y, target.y - lower * 0.35 - busyDip - reloadDip * 0.085 - sip * 0.24 + inspection * 0.067 + bobY * 0.6, 12, dt),
         UP.damp(w.model.position.z, target.z + P.kickBack, 12, dt)
       );
-      const sway = Math.sin(P.bobPhase) * 0.015 * (1 - P.ads * 0.8);
-      w.model.rotation.z = UP.damp(w.model.rotation.z, sway + (busyDip ? 0.3 : 0) + reloadDip * 0.5, 10, dt);
+      const moving = Math.min(1, Math.hypot(P.vel.x, P.vel.z));
+      const sway = Math.sin(P.bobPhase) * 0.011 * moving * (1 - P.ads * 0.8);
+      w.model.rotation.z = UP.damp(w.model.rotation.z, sway + (busyDip ? 0.3 : 0) + reloadDip * 0.5 + inspection * 0.36, 10, dt);
       w.model.rotation.x = UP.damp(w.model.rotation.x, reloadDip * 0.6 - P.kickBack * 0.5, 10, dt);
-      if (w.model.userData.mag) {
-        const mag = w.model.userData.mag;
-        mag.position.y = (w.model.userData.magHomeY ?? (w.model.userData.magHomeY = mag.position.y)) -
-          reloadDip * 0.18;
-      }
+      w.model.rotation.y = UP.damp(w.model.rotation.y, inspection * -0.73, 10, dt);
+      UP.Equipment.animateWeapon(w.model, dt, reload, P.reloadRounds);
     }
 
     /* FOV */

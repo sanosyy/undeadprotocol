@@ -21,15 +21,19 @@
 
   function geometryFor(style) {
     if (geometries.has(style)) return geometries.get(style);
-    const position = [], normal = [], color = [], skinIndex = [], skinWeight = [], tint = [], index = [];
+    const position = [], normal = [], color = [], skinIndex = [], skinWeight = [], tint = [], index = [], uv = [];
     const swatch = new T.Color();
     const sections = style === 'base' ? [data.base] : [data.base, data[style]];
     for (const [packedVertices, packedIndices] of sections) {
       const offset = tint.length;
       const vertices = unpack(packedVertices), indices = unpack(packedIndices);
       for (let i = 0; i < vertices.byteLength; i += 14) {
-        position.push(vertices.getInt16(i, true) / 1000, vertices.getInt16(i + 2, true) / 1000, vertices.getInt16(i + 4, true) / 1000);
-        normal.push(vertices.getInt8(i + 6) / 127, vertices.getInt8(i + 7) / 127, vertices.getInt8(i + 8) / 127);
+        const x = vertices.getInt16(i, true) / 1000, y = vertices.getInt16(i + 2, true) / 1000;
+        const z = vertices.getInt16(i + 4, true) / 1000;
+        const nx = vertices.getInt8(i + 6) / 127, ny = vertices.getInt8(i + 7) / 127;
+        position.push(x, y, z);
+        normal.push(nx, ny, vertices.getInt8(i + 8) / 127);
+        uv.push((Math.abs(nx) > 0.67 ? z : x) * 2.8, (Math.abs(ny) > 0.67 ? z : y) * 2.8);
         const slot = vertices.getUint8(i + 13);
         swatch.setRGB(vertices.getUint8(i + 9) / 255, vertices.getUint8(i + 10) / 255, vertices.getUint8(i + 11) / 255);
         if (slot >= 2) swatch.convertSRGBToLinear();
@@ -45,6 +49,7 @@
     geometry.setAttribute('position', new T.Float32BufferAttribute(position, 3));
     geometry.setAttribute('normal', new T.Float32BufferAttribute(normal, 3));
     geometry.setAttribute('color', new T.Float32BufferAttribute(color, 3));
+    geometry.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
     geometry.setAttribute('skinIndex', new T.Uint8BufferAttribute(skinIndex, 4));
     geometry.setAttribute('skinWeight', new T.Float32BufferAttribute(skinWeight, 4));
     geometry.setAttribute('modelTint', new T.Float32BufferAttribute(tint, 1));
@@ -54,7 +59,9 @@
   }
 
   function infectedMaterial() {
-    const material = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, skinning: true });
+    const { map, normalMap, orm } = UP.Finishes.characterMaps();
+    const material = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.98, skinning: true,
+      map, normalMap, normalScale: new T.Vector2(0.22, 0.22), roughnessMap: orm });
     const paint = {
       skinTint: { value: new T.Color() }, clothTint: { value: new T.Color() },
       eyeColor: { value: new T.Color() }, eyeLevel: { value: 1 },
@@ -116,7 +123,7 @@
     paint.skinTint.value.setHex(skin).convertSRGBToLinear();
     paint.clothTint.value.setHex(cloth).convertSRGBToLinear();
     paint.eyeColor.value.setHex(eye).convertSRGBToLinear();
-    paint.eyeLevel.value = 0.95;
+    paint.eyeLevel.value = 0.61;
     paint.flashLevel.value = 0;
   }
 

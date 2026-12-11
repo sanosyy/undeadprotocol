@@ -72,11 +72,15 @@
       const canvas = document.getElementById('c');
       Main.renderer = createRenderer(canvas);
       Main.renderer.outputEncoding = THREE.sRGBEncoding;
+      Main.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      Main.renderer.toneMappingExposure = 1.17;
       Main.renderer.shadowMap.enabled = true;
       Main.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       Main.renderer.setSize(window.innerWidth, window.innerHeight);
+      Main.pipeline = UP.RenderPipeline.make(Main.renderer);
 
       Main.scene = new THREE.Scene();
+      Main.environment = UP.Finishes.reflectFacility(Main.renderer, Main.scene);
       Main.camera = new THREE.PerspectiveCamera(UP.Settings.values.fov, window.innerWidth / window.innerHeight, 0.08, 320);
       Main.scene.add(Main.camera); // so weapon view-models (children of camera) render
 
@@ -103,6 +107,7 @@
         Main.camera.aspect = window.innerWidth / window.innerHeight;
         Main.camera.updateProjectionMatrix();
         Main.renderer.setSize(window.innerWidth, window.innerHeight);
+        Main.pipeline.resize();
       });
 
       // menu idle camera drift
@@ -138,7 +143,7 @@
         UP.Player.camera.rotateY(UP.Player.yaw);
         UP.Player.camera.rotateX(-0.02);
       }
-      Main.renderer.render(Main.scene, Main.camera);
+      Main.pipeline.draw(Main.scene, Main.camera);
     } catch (e) {
       // non-fatal: surface the first error, keep the loop alive
       if (!Main._errShown) { Main._errShown = true; fail(e.stack || e.message); }
@@ -148,20 +153,22 @@
   /* ---------------- quality ---------------- */
   function applyQuality(q) {
     const dpr = window.devicePixelRatio || 1;
-    if (q === 'low') {
-      Main.renderer.setPixelRatio(Math.min(dpr, 0.8));
-      Main.renderer.shadowMap.enabled = false;
-      UP.Game.aliveCap = 13;
-    } else if (q === 'high') {
-      Main.renderer.setPixelRatio(Math.min(dpr, 2));
-      Main.renderer.shadowMap.enabled = true;
-      UP.Game.aliveCap = 26;
-    } else {
-      Main.renderer.setPixelRatio(Math.min(dpr, 1.25));
-      Main.renderer.shadowMap.enabled = true;
-      UP.Game.aliveCap = 19;
+    const presets = { low: [0.8, 0, 13], medium: [1.25, 1024, 19], high: [1.6, 1536, 26], ultra: [2.4, 2048, 29] };
+    const [ratio, shadowSize, alive] = presets[q] || presets.medium;
+    Main.renderer.setPixelRatio(Math.min(dpr, ratio));
+    Main.renderer.shadowMap.enabled = shadowSize > 0;
+    UP.Game.aliveCap = alive;
+    const moon = UP.Map.moonLight;
+    if (moon) {
+      moon.castShadow = shadowSize > 0;
+      if (shadowSize && moon.shadow.mapSize.x !== shadowSize) {
+        moon.shadow.map?.dispose();
+        moon.shadow.map = null;
+        moon.shadow.mapSize.set(shadowSize, shadowSize);
+      }
     }
-    if (UP.Map.moonLight) UP.Map.moonLight.castShadow = Main.renderer.shadowMap.enabled;
+    Main.pipeline.setQuality(q);
+    Main.pipeline.resize();
   }
 
   /* ---------------- menus ---------------- */
@@ -271,17 +278,11 @@
     $('c').addEventListener('click', () => {
       if (G.state === 'paused' || G.state === 'playing' || G.state === 'intermission') lockPointer();
     });
-    // Chrome blocks re-lock for ~1.25s after Esc — retry once shortly after
-    document.addEventListener('pointerlockerror', () => {
-      setTimeout(() => {
-        if (G.state === 'paused' || G.state === 'playing' || G.state === 'intermission') lockPointer();
-      }, 1400);
-    });
   }
 
   function lockPointer() {
     const canvas = $('c');
-    try { canvas.requestPointerLock(); } catch (e) {}
+    try { canvas.requestPointerLock()?.catch(() => {}); } catch (e) {}
   }
 
   /* ---------------- settings panel ---------------- */

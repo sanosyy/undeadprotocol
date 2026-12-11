@@ -14,6 +14,8 @@ window.UP = window.UP || {};
     floors: [],          // {x1,z1,x2,z2,y} | {x1,z1,x2,z2,axis,from,to,y0,y1}
     doors: [],
     windows: [],
+    splinters: [],
+    crates: [],
     vents: [],
     walkSurfaces: [],
     doorRevision: 0,
@@ -98,14 +100,15 @@ window.UP = window.UP || {};
 
   /* Room point light with lamp mesh. */
   function roomLight(x, y, z, colorOn = 0xffd9a0, intensityOn = 0.9, flicker = false) {
-    const l = new T.PointLight(0xff2211, 0.28, 16, 2);
+    const offColor = 0xbccaca;
+    const l = new T.PointLight(offColor, 0.42, 16, 2);
     l.position.set(x, y, z);
     M.scene.add(l);
     const lamp = new T.Mesh(new T.BoxGeometry(0.5, 0.12, 0.5),
       new T.MeshStandardMaterial({ color: 0x222222, emissive: 0xff2211, emissiveIntensity: 0.7 }));
     lamp.position.set(x, y + 0.1, z);
     M.scene.add(lamp);
-    M.lights.push({ light: l, lamp, colorOn, intensityOn, flicker, seed: Math.random() * 10 });
+    M.lights.push({ light: l, lamp, colorOn, offColor, intensityOn, flicker });
     return l;
   }
 
@@ -115,11 +118,21 @@ window.UP = window.UP || {};
      the opening so there's no see-through gap over the door. */
   function makeDoor(id, name, cost, needsPower, x, z, along, yBase, roomId, roomsOpen, w = 4, h = 2.6, side = -1, wallTop = 0) {
     const group = new T.Group();
-    const mat = new T.MeshStandardMaterial({ map: UP.Tex.hazard(2, 2), roughness: 0.7, metalness: 0.4 });
+    const mat = new T.MeshStandardMaterial({ map: UP.Tex.metal(2, 2), color: 0x929d9e, roughness: 0.7, metalness: 0.25 });
     const panel = new T.Mesh(new T.BoxGeometry(along === 'z' ? w : 0.24, h, along === 'z' ? 0.24 : w), mat);
     panel.position.set(x, yBase + h / 2, z);
     panel.castShadow = true;
     group.add(panel);
+    const stripeMat = new T.MeshStandardMaterial({ map: UP.Tex.hazard(4, 1), roughness: 0.8 });
+    const stripe = new T.Mesh(new T.BoxGeometry(along === 'z' ? w : 0.26, 0.16, along === 'z' ? 0.26 : w), stripeMat);
+    stripe.position.y = -h * 0.29;
+    panel.add(stripe);
+    const spineMat = new T.MeshStandardMaterial({ color: 0x28373d, roughness: 0.68 });
+    for (const position of [-0.33, 0, 0.33]) {
+      const rib = new T.Mesh(new T.BoxGeometry(along === 'z' ? 0.10 : 0.31, h * 0.5, along === 'z' ? 0.31 : 0.10), spineMat);
+      rib.position.set(along === 'z' ? w * position : 0, h * 0.03, along === 'z' ? 0 : w * position);
+      panel.add(rib);
+    }
     // frame
     const fMat = new T.MeshStandardMaterial({ color: 0x1a1e22, roughness: 0.6, metalness: 0.6 });
     for (const s of [-1, 1]) {
@@ -167,7 +180,7 @@ window.UP = window.UP || {};
     M.raycastStatics.push(panel);
 
     const door = { id, name, cost, needsPower, x, z, yBase, h, roomId,
-      roomsOpen: roomsOpen || [], panel, lampMat, collider, opened: false, anim: 0, dir: 0 };
+      roomsOpen: roomsOpen || [], panel, lampMat, collider, opened: false, passable: false, anim: 0, dir: 0 };
     M.doors.push(door);
     return door;
   }
@@ -224,13 +237,15 @@ window.UP = window.UP || {};
   /* -------------------------------------------------- build */
   M.build = function (scene) {
     M.scene = scene;
-    _wallMatA = new T.MeshStandardMaterial({ map: UP.Tex.wallPanel(2, 1), roughness: 0.85 });
-    _wallMatB = new T.MeshStandardMaterial({ map: UP.Tex.concrete(3, 1), roughness: 0.9 });
-    _wallMatC = new T.MeshStandardMaterial({ map: UP.Tex.rust(2, 1), roughness: 0.95 });
+    const normalMap = UP.Finishes.wallDetail();
+    _wallMatA = new T.MeshStandardMaterial({ map: UP.Tex.wallPanel(2, 1), normalMap, normalScale: new T.Vector2(0.18, 0.19), roughness: 0.81 });
+    _wallMatB = new T.MeshStandardMaterial({ map: UP.Tex.concrete(3, 1), normalMap, normalScale: new T.Vector2(0.28, 0.28), roughness: 0.87 });
+    _wallMatC = new T.MeshStandardMaterial({ map: UP.Tex.rust(2, 1), normalMap, normalScale: new T.Vector2(0.32, 0.32), roughness: 0.9 });
     _floorA = new T.MeshStandardMaterial({ map: UP.Tex.labTile(1, 1), roughness: 0.6 });
     _floorB = new T.MeshStandardMaterial({ map: UP.Tex.concrete(1, 1), roughness: 0.9 });
     _floorC = new T.MeshStandardMaterial({ map: UP.Tex.metal(1, 1), roughness: 0.55, metalness: 0.6 });
-    _floorD = new T.MeshStandardMaterial({ map: UP.Tex.wood(1, 1), roughness: 0.9 });
+    _floorD = new T.MeshStandardMaterial({ map: UP.Tex.wood(1, 1), color: 0x8d8075, normalMap,
+      normalScale: new T.Vector2(0.3, 0.3), roughness: 0.91 });
     _ceilMat = new T.MeshStandardMaterial({ map: UP.Tex.wallPanel(4, 4), roughness: 0.9, color: 0x8a8f96 });
 
     scene.background = new T.Color(0x05070c);
@@ -250,12 +265,22 @@ window.UP = window.UP || {};
     buildSpawn();
     buildLab();
     buildStorage();
+    buildServiceLink();
     buildMedical();
     buildGenerator();
     buildTunnels();
     buildStairwellAndRoof();
     buildDoors();
+    UP.MapDetails.build(scene, M.crates);
     UP.Navigation.build(M);
+    const chip = new T.BoxGeometry(0.16, 0.043, 0.035);
+    const wood = new T.MeshStandardMaterial({ color: 0x906a45, roughness: 0.93 });
+    for (let i = 0; i < 36; i++) {
+      const mesh = new T.Mesh(chip, wood);
+      mesh.visible = false;
+      scene.add(mesh);
+      M.splinters.push({ mesh, t: 0, vx: 0, vy: 0, vz: 0 });
+    }
   };
 
   /* ---------- outdoor ---------- */
@@ -358,7 +383,7 @@ window.UP = window.UP || {};
     // props: crates + lockers (kept clear of window vault landing zones)
     propBox(-4.5, 0, -4.5, 1.2, 0.9, 1.2, _floorD);
     propBox(-3.9, 0, -4.7, 0.9, 1.6, 0.9, _wallMatC);
-    propBox(5.2, 0, -2.6, 1.0, 1.0, 1.6, _floorD);
+    propBox(3.85, 0, 2.55, 1.0, 1.0, 1.6, _floorD);
     propBox(3.9, 0, -5.5, 1.4, 1.9, 0.6, _wallMatC); // lockers against north wall
   }
 
@@ -367,7 +392,9 @@ window.UP = window.UP || {};
     const H = 3.8;
     roomFloor(-14, -28, 14, -14, 0, _floorA);
     // south wall with two windows + corridor mouth lintel
-    wallBox(-14, -14, -2, -14, 0, H, _wallMatA); wallBox(2, -14, 14, -14, 0, H, _wallMatA);
+    wallBox(-14, -14, -2, -14, 0, H, _wallMatA);
+    wallBox(2, -14, 10.8, -14, 0, H, _wallMatA);
+    wallBox(13.7, -14, 14, -14, 0, H, _wallMatA);
     wallBox(-2, -14, 2, -14, 2.6, H, _wallMatA); // lintel over the AB corridor mouth
     // north wall with two windows
     wallBox(-14, -28, -8, -28, 0, H, _wallMatA); wallBox(-4, -28, 4, -28, 0, H, _wallMatA); wallBox(8, -28, 14, -28, 0, H, _wallMatA);
@@ -399,8 +426,8 @@ window.UP = window.UP || {};
     propBox(-10, 0, -20, 1.5, 1.8, 1.0, _wallMatC);     // server rack
     propBox(-10, 0, -22.2, 1.5, 1.8, 1.0, _wallMatC);
     propBox(-10, 0, -24.4, 1.5, 1.8, 1.0, _wallMatC);
-    propBox(11.5, 0, -16, 1.2, 1.2, 1.2, _floorD);      // crates
-    propBox(12.6, 0, -17.2, 1.2, 0.9, 1.2, _floorD);
+    propBox(9.5, 0, -16.2, 1.2, 1.2, 1.2, _floorD);
+    propBox(8.5, 0, -17.5, 1.2, 0.9, 1.2, _floorD);
     // specimen tanks (glass) — placed between the windows, never under the
     // vault-in landing points (-6,-26.7) and (6,-26.7)
     for (const [tx, tz] of [[0.6, -26.3], [3, -26.3], [11, -26.3]]) {
@@ -429,7 +456,9 @@ window.UP = window.UP || {};
     const H = 3;
     roomFloor(10, -3, 22, 3, 0, _floorC);
     slab(10, -3, 22, 3, H, H + 0.2, _ceilMat, false, true);
-    wallBox(10, -3, 22, -3, 0, H, _wallMatB);
+    wallBox(10, -3, 10.8, -3, 0, H, _wallMatB);
+    wallBox(13.7, -3, 22, -3, 0, H, _wallMatB);
+    wallBox(10.8, -3, 13.7, -3, 2.65, H, _wallMatB);
     wallBox(10, 3, 14, 3, 0, H, _wallMatB); wallBox(18, 3, 22, 3, 0, H, _wallMatB);
     makeWindow('w3', 'C', 16, 3, 'z', 0, 1, 4);
     wallBox(22, -3, 22, 3, 0, H, _wallMatB);
@@ -444,6 +473,14 @@ window.UP = window.UP || {};
   }
 
   /* ---------- medical D ---------- */
+  function buildServiceLink() {
+    roomFloor(10.8, -14, 13.7, -3, 0, _floorC);
+    slab(10.8, -14, 13.7, -3, 2.7, 2.9, _ceilMat, false, true);
+    wallBox(10.8, -14, 10.8, -3, 0, 2.7, _wallMatB);
+    wallBox(13.7, -14, 13.7, -3, 0, 2.7, _wallMatB);
+    roomLight(12.25, 2.45, -8, 0x77ded1, 0.65, true);
+  }
+
   function buildMedical() {
     const H = 3;
     roomFloor(-20, -3, -8, 3, 0, _floorA);
@@ -589,6 +626,7 @@ window.UP = window.UP || {};
     scene().add(m);
     M.raycastStatics.push(m);
     addBoxCollider(x - w / 2, y, z - d / 2, x + w / 2, y + h, z + d / 2, los);
+    if (mat === _floorD) M.crates.push({ x, y, z, w, h, d });
     // the top of a prop is a standable surface — players who jump onto it
     // land ON it instead of sinking inside the collider and getting stuck
     M.floors.push({ x1: x - w / 2, z1: z - d / 2, x2: x + w / 2, z2: z + d / 2, y: y + h });
@@ -606,6 +644,7 @@ window.UP = window.UP || {};
       ['d5', 'STAIRWELL', 1250, true, -14, -22, 'x', 0, 'S', ['S'], 2, 2.6, 1, 8.5],
       ['pd3', 'ROOFTOP', 1500, true, -14, -25, 'x', 5, 'R', ['R'], 2, 2.2, -1, 7.2],
       ['pd2', 'CONTAINMENT VAULT', 1000, true, 14, 20, 'x', -3, 'G', ['FG', 'G'], 4, 2.6, -1, -0.2],
+      ['service', 'SERVICE SHORTCUT', 750, true, 12.25, -14, 'z', 0, 'B', ['B', 'C'], 2.9, 2.65, -1, 3.8],
     ];
     for (const d of defs) makeDoor(...d);
   }
@@ -638,11 +677,11 @@ window.UP = window.UP || {};
   M.setPower = function (on) {
     M.powerOn = on;
     for (const L of M.lights) {
-      L.light.color.setHex(on ? L.colorOn : 0xff2211);
-      L.lamp.material.emissive.setHex(on ? L.colorOn : 0xff2211);
+      L.light.color.setHex(on ? L.colorOn : L.offColor);
+      L.lamp.material.emissive.setHex(on ? L.colorOn : L.offColor);
     }
     for (const d of M.doors) {
-      if (d.needsPower) d.lampMat.emissive.setHex(on ? 0x22ff44 : 0xff2222);
+      if (d.needsPower && !d.opened) d.lampMat.emissive.setHex(on ? 0xdca538 : 0xff2222);
     }
     if (window.UP.Audio && on) { /* surge sound handled by caller */ }
   };
@@ -650,12 +689,54 @@ window.UP = window.UP || {};
   M.setBlackout = function (on) {
     M.blackout = on;
     for (const L of M.lights) {
-      if (!on && M.powerOn) { L.light.color.setHex(L.colorOn); }
-      else if (on) { L.light.color.setHex(0xff2211); }
+      L.light.color.setHex(on ? 0xff2211 : M.powerOn ? L.colorOn : L.offColor);
+    }
+  };
+
+  M.breakBarricade = function (window) {
+    const plank = window.planks.findLast(p => !p.broken);
+    if (!plank) return;
+    plank.broken = true;
+    plank.repairT = 0;
+    plank.mesh.visible = false;
+    window.count--;
+    for (let i = 0; i < 7; i++) {
+      const shard = M.splinters.find(s => s.t <= 0);
+      if (!shard) break;
+      const drift = UP.rand(-0.75, 0.75), speed = UP.rand(0.55, 2.1);
+      shard.vx = -window.outX * speed - window.outZ * drift;
+      shard.vz = -window.outZ * speed + window.outX * drift;
+      shard.vy = UP.rand(0.6, 2.8);
+      shard.t = UP.rand(0.4, 0.69);
+      const lateral = UP.rand(-window.width * 0.37, window.width * 0.37);
+      shard.mesh.position.set(plank.homeX - window.outZ * lateral, plank.homeY, plank.homeZ + window.outX * lateral);
+      shard.mesh.rotation.set(UP.rand(-1, 1), UP.rand(-2, 2), UP.rand(-1, 1));
+      shard.mesh.scale.setScalar(UP.rand(0.45, 1.3));
+      shard.mesh.visible = true;
     }
   };
 
   M.update = function (dt, time) {
+    for (const w of M.windows) {
+      for (const p of w.planks) {
+        if (!(p.repairT > 0)) continue;
+        p.repairT = Math.max(0, p.repairT - dt);
+        const settle = p.repairT / 0.28;
+        p.mesh.position.set(p.homeX - w.outX * settle * 0.29, p.homeY - settle ** 2 * 0.32, p.homeZ - w.outZ * settle * 0.29);
+        p.mesh.rotation.z = settle * 0.12;
+      }
+    }
+    for (const s of M.splinters) {
+      if (s.t <= 0) continue;
+      s.t -= dt;
+      s.vy -= dt * 9.8;
+      s.mesh.position.x += s.vx * dt;
+      s.mesh.position.y += s.vy * dt;
+      s.mesh.position.z += s.vz * dt;
+      s.mesh.rotation.x += dt * 13;
+      s.mesh.rotation.y += dt * 7;
+      if (s.t <= 0 || s.mesh.position.y < 0) { s.t = 0; s.mesh.visible = false; }
+    }
     // light flicker
     M.flickerT -= dt;
     const flick = M.flickerT <= 0;
@@ -671,10 +752,19 @@ window.UP = window.UP || {};
     // door animation
     for (const d of M.doors) {
       if (d.dir !== 0) {
-        d.anim += d.dir * dt / 0.9;
-        const cl = UP.clamp(d.anim, 0, 1);
-        d.panel.position.y = d.yBase + d.h / 2 + cl * (d.h + 0.15);
-        if (d.anim >= 1) { d.dir = 0; d.anim = 1; }
+        d.anim = Math.min(1, d.anim + dt / 1.15);
+        const ease = d.anim * d.anim * (3 - 2 * d.anim);
+        const lift = ease * (d.h + 0.15);
+        d.panel.position.y = d.yBase + d.h / 2 + lift;
+        d.panel.updateMatrixWorld(true);
+        d.collider.y1 = d.yBase + lift;
+        d.collider.y2 = d.collider.y1 + d.h;
+        if (!d.passable && lift >= 1.8) {
+          d.passable = true;
+          M.doorRevision++;
+          d.lampMat.emissive.setHex(0x22ff44);
+        }
+        if (d.anim >= 1) d.dir = 0;
       }
     }
   };
@@ -682,13 +772,8 @@ window.UP = window.UP || {};
   M.openDoor = function (door) {
     if (door.opened) return;
     door.opened = true;
-    M.doorRevision++;
     door.dir = 1;
-    const i = M.colliders.indexOf(door.collider);
-    if (i >= 0) M.colliders.splice(i, 1);
-    const j = M.losBlockers.indexOf(door.collider);
-    if (j >= 0) M.losBlockers.splice(j, 1);
-    door.lampMat.emissive.setHex(0x22ff44);
+    door.lampMat.emissive.setHex(0xdca538);
     for (const rid of door.roomsOpen) M.rooms[rid].accessible = true;
     if (door.roomId) M.rooms[door.roomId].accessible = true;
   };
@@ -696,21 +781,23 @@ window.UP = window.UP || {};
   M.resetDynamic = function () {
     M.doorRevision++;
     for (const d of M.doors) {
-      d.opened = false; d.anim = 0; d.dir = 0;
+      d.opened = false; d.passable = false; d.anim = 0; d.dir = 0;
       d.panel.position.y = d.yBase + d.h / 2;
-      if (!M.colliders.includes(d.collider)) M.colliders.push(d.collider);
-      if (!M.losBlockers.includes(d.collider)) M.losBlockers.push(d.collider);
+      d.collider.y1 = d.yBase;
+      d.collider.y2 = d.yBase + d.h;
       d.lampMat.emissive.setHex(d.needsPower ? 0xff2222 : 0x886622);
     }
     for (const w of M.windows) {
       w.count = 5; w.queue = 0;
       for (const p of w.planks) {
         p.broken = false;
+        p.repairT = 0;
         p.mesh.visible = true;
         p.mesh.position.set(p.homeX, p.homeY, p.homeZ);
         p.mesh.rotation.set(0, 0, (Math.random() - 0.5) * 0.12);
       }
     }
+    for (const s of M.splinters) { s.t = 0; s.mesh.visible = false; }
     for (const id in M.rooms) M.rooms[id].accessible = (id === 'A');
     M.powerOn = false;
     M.blackout = false;

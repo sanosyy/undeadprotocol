@@ -7,9 +7,9 @@ and Killing Floor.
 ## Run it
 
 Just open `index.html` in any modern desktop browser (Chrome / Edge / Firefox).
-No server, build step or internet connection required. Three.js and the
-exported infected models ship with the game. Textures and audio are generated
-in the browser.
+No server, build step or internet connection required. Three.js, the Blender
+models, and the compressed equipment textures ship with the game. The browser
+generates the audio and environment textures.
 
 ## Controls
 
@@ -23,6 +23,7 @@ in the browser.
 | Space | Jump |
 | Ctrl | Crouch |
 | R | Reload |
+| I | Inspect weapon |
 | 1 / 2 / Q / Wheel | Switch weapon |
 | F | Interact — buy weapons/perks, open doors, use machines, take box weapons |
 | Hold F | Rebuild barricades (+10 points per plank) |
@@ -53,6 +54,11 @@ Containment Vault, plus Weapon Storage, Medical Bay, Generator Room and a
 Rooftop reached through the west stairwell. Zombies break through boarded
 windows — repair them for points.
 
+With power restored, the service bulkhead connects Main Laboratory to Weapon
+Storage. The Sentinel Burst wall buy sits inside that corridor. The Mystery
+Box can also roll Arc Relay, whose shots chain between nearby infected, and
+Cinder Lobber, whose shells bounce before detonating.
+
 ## Tech notes
 
 - Modular source in `js/` — map, zombies, player, machines, powerups, audio,
@@ -62,11 +68,21 @@ windows — repair them for points.
 - Zombies are pooled (30 bodies). The horde shares routes built from the
   facility's walkable surfaces and colliders, with door state applied to each
   route. Graphics presets cap concurrent zombies.
-- Infected models use shared, texture-free geometry with a lightweight rig.
-  Edit the source in `art/build_zombie_models.py`. To regenerate the checked-in
-  asset, run `blender --background --factory-startup --python art/build_zombie_models.py`.
+- Infected, weapons, perk cabinets, the Mystery Box and the weapon forge use
+  original Blender geometry. Weapon parts animate when fired, switched,
+  inspected, or reloaded. Each perk machine has its own shell and powered
+  controls, and dispenses a vial on a successful purchase.
+- Equipment uses shared, lossless PNG finish maps for albedo, normals,
+  roughness, metalness and occlusion. High and Ultra enable depth-based contact
+  shading, subtle bloom and edge smoothing on supported hardware. Distant
+  equipment uses simplified geometry, and Mystery Box weapon geometry is
+  decoded as it appears.
+  Regenerate the checked-in assets with `blender --background --factory-startup
+  --python art/build_zombie_models.py` or `blender --background --factory-startup
+  --python art/build_equipment_models.py`.
+  Run `node art/build_equipment_textures.js` to regenerate the finish atlas.
 - Settings and best-run stats persist in `localStorage`.
 
 ## Tests
 
-Run `node --test test/zombie-navigation.test.js` with Node.js 20 or newer.
+Run `node --test` with Node.js 20 or newer.

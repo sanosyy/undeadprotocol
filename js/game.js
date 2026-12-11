@@ -300,7 +300,7 @@ window.UP = window.UP || {};
       const ix = it.dynamic ? it.x : it.x;
       const iy = it.y, iz = it.dynamic ? it.z : it.z;
       const d = Math.hypot(ix - P.pos.x, iz - P.pos.z);
-      if (d < (it.r || 2.2) && d < bestD) {
+      if (d < (it.r || 2.2) && d < bestD && Math.abs(P.pos.y + 1 - iy) < 1.6) {
         const label = it.label();
         if (label !== null && label !== undefined) { best = it; bestD = d; }
       }

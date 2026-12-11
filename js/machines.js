@@ -16,6 +16,7 @@ window.UP = window.UP || {};
     generator: null,
     armor: null,
     boxModels: {},
+    ambientT: 0,
   };
 
   const _v = new T.Vector3();
@@ -28,52 +29,33 @@ window.UP = window.UP || {};
       desc: '+150 max health' },
     { id: 'quick', name: 'QUICK HANDS', letter: 'Q', color: 0x62e262, cost: 2500, idx: 2,
       desc: 'Faster reloads' },
-    { id: 'rapid', name: 'RAPID FIRE', letter: 'D', color: 0xffc23b, cost: 2500, idx: 3,
+    { id: 'rapid', name: 'RAPID FIRE', letter: 'F', color: 0xf79348, cost: 2500, idx: 3,
       desc: '+30% fire rate' },
     { id: 'overcharge', name: 'OVERCHARGE', letter: 'O', color: 0xb03be2, cost: 3000, idx: 4,
       desc: '+50% damage' },
-    { id: 'stamin', name: 'STAMIN-UP', letter: 'S', color: 0xff8f3b, cost: 2000, idx: 5,
+    { id: 'stamin', name: 'STAMIN-UP', letter: 'S', color: 0xe7b72d, cost: 2000, idx: 5,
       desc: 'Move faster' },
-    { id: 'deadeye', name: 'DEADEYE', letter: 'E', color: 0x3b6be2, cost: 2500, idx: 6,
+    { id: 'deadeye', name: 'DEADEYE', letter: 'E', color: 0x4388ed, cost: 2500, idx: 6,
       desc: '+50% headshots' },
-    { id: 'scav', name: 'SCAVENGER', letter: 'G', color: 0x9ec23b, cost: 1500, idx: 7,
+    { id: 'scav', name: 'SCAVENGER', letter: 'G', color: 0x9cab59, cost: 1500, idx: 7,
       desc: 'More ammo drops' },
   ];
 
   function buildPerkMachine(def, x, y, z, ry, needsPower = true) {
-    const g = new T.Group();
+    const cabinet = UP.Equipment.buildCabinet(def.id, def.color);
+    const g = cabinet.root;
     g.position.set(x, y, z);
     g.rotation.y = ry;
-    const bodyMat = new T.MeshStandardMaterial({ color: 0x191c20, roughness: 0.6, metalness: 0.3 });
-    const body = new T.Mesh(new T.BoxGeometry(0.95, 1.95, 0.65), bodyMat);
-    body.position.y = 0.98;
-    body.castShadow = true;
-    g.add(body);
-    const panelMat = new T.MeshStandardMaterial({ color: def.color, emissive: def.color,
-      emissiveIntensity: 0.15, roughness: 0.4 });
-    const panel = new T.Mesh(new T.BoxGeometry(0.78, 1.15, 0.06), panelMat);
-    panel.position.set(0, 1.05, 0.34);
-    g.add(panel);
-    // icon letter
-    const iconTex = UP.Tex.text([def.letter, def.name.split('-')[0]], { size: 64, color: '#0b0d10', bg: null, glow: def.color });
-    const icon = new T.Mesh(new T.PlaneGeometry(0.5, 0.5),
-      new T.MeshBasicMaterial({ map: iconTex, transparent: true }));
-    icon.position.set(0, 1.35, 0.38);
-    g.add(icon);
-    const nameSign = new T.Mesh(new T.PlaneGeometry(1.6, 0.5),
-      new T.MeshBasicMaterial({ map: UP.Tex.text([def.name, `${def.cost}`], { size: 30, color: '#' + new T.Color(def.color).getHexString(), glow: def.color }), transparent: true }));
-    nameSign.position.set(0, 2.35, 0.1);
+    const nameSign = new T.Mesh(new T.PlaneGeometry(0.80, 0.20),
+      new T.MeshBasicMaterial({ map: UP.Tex.text([def.name, `${def.cost} POINTS`], {
+        size: 43, font: ['Arial','Georgia','Impact','Impact','Consolas','Georgia','Consolas','Arial'][def.idx],
+        color: '#edf6ef', bg: '#162128', glow: 'transparent',
+      }) }));
+    nameSign.position.set(0, 1.807, 0.445);
     g.add(nameSign);
-    const light = new T.PointLight(def.color, 0, 5.5, 2);
-    light.position.set(0, 1.7, 0.5);
-    g.add(light);
-    const bottleMat = new T.MeshStandardMaterial({ color: def.color, emissive: def.color, emissiveIntensity: 0.4 });
-    const bottle = new T.Mesh(new T.CylinderGeometry(0.09, 0.09, 0.34, 8), bottleMat);
-    bottle.position.set(0.28, 2.05, 0);
-    g.add(bottle);
     MAC.scene.add(g);
 
-    const machine = { def, group: g, panelMat, light, needsPower };
+    const machine = { def, group: g, cabinet, needsPower };
     MAC.perks.push(machine);
     MAC.interactables.push({
       x, y: y + 1, z, r: 2.1,
@@ -89,6 +71,7 @@ window.UP = window.UP || {};
       },
       use() {
         const P = UP.Player;
+        if (P.drinkT > 0) return;
         if (P.perks[def.id] && def.id !== 'revive') return;
         const count = Object.keys(P.perks).length - (P.reviveUsed ? 1 : 0);
         if (count >= 4) { UP.Audio.deny(); return; }
@@ -98,7 +81,8 @@ window.UP = window.UP || {};
         UP.Audio.perkJingle(def.idx);
         UP.HUD.refreshPerks();
         UP.HUD.announce(def.name, 1.4);
-        pulse(machine);
+        cabinet.dispense = 0;
+        P.beginDrink(def.color);
       },
     });
     return machine;
@@ -112,10 +96,6 @@ window.UP = window.UP || {};
       case 'jug': P.maxHealth = 250; P.health = 250; break;
       case 'stamin': P.staminaMax = 8; P.stamina = 8; break;
     }
-  }
-
-  function pulse(machine) {
-    machine.panelMat.emissiveIntensity = 1.5;
   }
 
   /* ===================  WALL BUY  =================== */
@@ -175,22 +155,8 @@ window.UP = window.UP || {};
   ];
 
   function buildMysteryBox() {
-    const g = new T.Group();
-    const woodMat = new T.MeshStandardMaterial({ map: UP.Tex.wood(1, 1), roughness: 0.85 });
-    const base = new T.Mesh(new T.BoxGeometry(1.5, 0.75, 0.9), woodMat);
-    base.position.y = 0.38; base.castShadow = true;
-    g.add(base);
-    const lid = new T.Group();
-    lid.position.set(0, 0.76, -0.45);
-    const lidMesh = new T.Mesh(new T.BoxGeometry(1.5, 0.18, 0.9), woodMat);
-    lidMesh.position.set(0, 0.09, 0.45);
-    lid.add(lidMesh);
-    g.add(lid);
-    // glow seams
-    const seamMat = new T.MeshStandardMaterial({ color: 0x3be2c8, emissive: 0x3be2c8, emissiveIntensity: 1.2 });
-    const seam = new T.Mesh(new T.BoxGeometry(1.54, 0.05, 0.94), seamMat);
-    seam.position.y = 0.75;
-    g.add(seam);
+    const model = UP.Equipment.buildReward('cache', 0x55cabb);
+    const g = model.root, lid = model.parts.lid;
     // "?" sign
     const q = new T.Mesh(new T.PlaneGeometry(0.6, 0.6),
       new T.MeshBasicMaterial({ map: UP.Tex.text('?', { size: 90, color: '#3be2c8', bg: null, glow: '#3be2c8' }), transparent: true }));
@@ -201,18 +167,8 @@ window.UP = window.UP || {};
     g.add(beam);
     MAC.scene.add(g);
 
-    // pre-build offer models
-    for (const id in UP.Weapons.DEFS) {
-      const m = UP.Weapons.buildModel(UP.Weapons.DEFS[id], 0);
-      m.visible = false;
-      m.position.set(0, 1.2, 0);
-      m.scale.set(2.2, 2.2, 2.2);
-      g.add(m);
-      MAC.boxModels[id] = m;
-    }
-
     MAC.box = {
-      g, lid, seam, q, beam, spotIdx: 0, uses: 0,
+      g, lid, accent: model.accent, q, beam, spotIdx: 0, uses: 0,
       state: 'closed', t: 0, offerId: null, cycleT: 0, cycleN: 0, offerT: 0,
       moveT: 0, fromSpot: null, toSpot: null,
     };
@@ -262,39 +218,36 @@ window.UP = window.UP || {};
 
   function hideOffer() {
     const b = MAC.box;
-    if (b.offerId && MAC.boxModels[b.offerId]) MAC.boxModels[b.offerId].visible = false;
+    for (const model of Object.values(MAC.boxModels)) model.visible = false;
     b.offerId = null;
+  }
+
+  function boxModel(id) {
+    if (!MAC.boxModels[id]) {
+      const model = UP.Weapons.buildModel(UP.Weapons.DEFS[id], 0);
+      model.position.set(0, 1.2, 0);
+      model.scale.setScalar(2.2);
+      MAC.box.g.add(model);
+      MAC.boxModels[id] = model;
+    }
+    return MAC.boxModels[id];
   }
 
   /* ===================  PACK-A-PUNCH  =================== */
   function buildPap(x, y, z, ry) {
-    const g = new T.Group();
+    const model = UP.Equipment.buildReward('press', 0xdf84cb);
+    const g = model.root;
     g.position.set(x, y, z);
     g.rotation.y = ry;
-    const bodyMat = new T.MeshStandardMaterial({ color: 0x1a1420, roughness: 0.5, metalness: 0.6 });
-    const body = new T.Mesh(new T.BoxGeometry(1.5, 1.15, 0.9), bodyMat);
-    body.position.y = 0.58; body.castShadow = true;
-    g.add(body);
-    const slotMat = new T.MeshStandardMaterial({ color: 0xff5fd7, emissive: 0xff5fd7, emissiveIntensity: 0.4 });
-    const slot = new T.Mesh(new T.BoxGeometry(0.9, 0.22, 0.1), slotMat);
-    slot.position.set(0, 0.55, 0.47);
-    g.add(slot);
-    const top = new T.Mesh(new T.CylinderGeometry(0.22, 0.22, 0.5, 10), bodyMat);
-    top.position.set(-0.5, 1.35, 0);
-    g.add(top);
-    const gear = new T.Mesh(new T.TorusGeometry(0.3, 0.07, 8, 16), slotMat);
-    gear.position.set(0.5, 1.35, 0);
-    gear.rotation.x = Math.PI / 2;
-    g.add(gear);
-    const sign = new T.Mesh(new T.PlaneGeometry(2.0, 0.7),
-      new T.MeshBasicMaterial({ map: UP.Tex.text(['PACK-A-PUNCH', 'UPGRADE WEAPON'], { size: 34, color: '#ff5fd7', glow: '#ff5fd7' }), transparent: true }));
-    sign.position.set(0, 1.9, 0);
+    const sign = new T.Mesh(new T.PlaneGeometry(1.22, 0.215),
+      new T.MeshBasicMaterial({ map: UP.Tex.text(['PACK-A-PUNCH', 'WEAPON FORGE'], { size: 42, color: '#f3caec', bg: '#1a1927', glow: 'transparent' }) }));
+    sign.position.set(0, 1.649, 0.424);
     g.add(sign);
     const light = new T.PointLight(0xff5fd7, 0, 5, 2);
     light.position.set(0, 1.6, 0.5);
     g.add(light);
     MAC.scene.add(g);
-    MAC.pap = { g, slotMat, gear, light };
+    MAC.pap = { g, slotMat: model.accent, gear: model.parts.rotor, tray: model.parts.tray, light, workpiece: null };
 
     MAC.interactables.push({
       x, y: y + 1, z, r: 2.1,
@@ -316,11 +269,24 @@ window.UP = window.UP || {};
         if (!w || w.tier >= 3) return;
         const cost = UP.Weapons.PAP_TIERS[w.tier + 1].cost;
         if (!P.spend(cost)) { UP.Audio.deny(); UP.HUD.promptDeny(); return; }
-        MAC.papPending = { slot: P.cur, t: 2.4 };
+        MAC.papPending = { slot: P.cur, weapon: w, cost, t: 2.4 };
+        const workpiece = UP.Weapons.buildModel(w.def, w.tier);
+        workpiece.position.set(0, 0.13, 0);
+        workpiece.rotation.y = Math.PI / 2;
+        workpiece.scale.setScalar(0.82);
+        MAC.pap.tray.add(workpiece);
+        MAC.pap.workpiece = workpiece;
         UP.Audio.papWork();
         P.beginPap(2.4);
       },
     });
+  }
+
+  function clearWorkpiece() {
+    const pap = MAC.pap;
+    if (pap.workpiece) pap.tray.remove(pap.workpiece);
+    pap.workpiece = null;
+    pap.tray.position.z = 0.42;
   }
 
   /* ===================  GENERATOR  =================== */
@@ -424,7 +390,7 @@ window.UP = window.UP || {};
           if (door.needsPower && !UP.Map.powerOn) { UP.Audio.deny(); return; }
           if (!UP.Player.spend(door.cost)) { UP.Audio.deny(); UP.HUD.promptDeny(); return; }
           UP.Map.openDoor(door);
-          UP.Audio.door({ x: door.x, y: 1, z: door.z });
+          UP.Audio.door({ x: door.x, y: door.yBase + 1, z: door.z });
           UP.HUD.announce(door.name, 1.2);
         },
       });
@@ -447,7 +413,8 @@ window.UP = window.UP || {};
       if (p.broken) {
         p.broken = false;
         p.mesh.visible = true;
-        p.mesh.position.set(p.homeX, p.homeY, p.homeZ);
+        p.repairT = 0.28;
+        p.mesh.position.set(p.homeX - win.outX * 0.29, p.homeY - 0.32, p.homeZ - win.outZ * 0.29);
         win.count++;
         UP.Audio.plank({ x: win.cx, y: 1, z: win.cz });
         UP.Player.addPoints(10);
@@ -460,14 +427,14 @@ window.UP = window.UP || {};
   /* ===================  build all  =================== */
   MAC.build = function (scene) {
     MAC.scene = scene;
-    buildPerkMachine(PERK_DEFS[0], 4.6, 0, -5.2, 0.5, false);   // revive — spawn (works w/o power)
+    buildPerkMachine(PERK_DEFS[0], 4.45, 0, -5.32, 0, false);     // revive — spawn (works w/o power)
     buildPerkMachine(PERK_DEFS[1], 12.5, 0, -27.1, 0);         // jug — lab
     buildPerkMachine(PERK_DEFS[2], 20.9, 0, -2.2, 0);          // quick — storage
     buildPerkMachine(PERK_DEFS[3], 27.0, 0, -19.4, -Math.PI / 2); // rapid — generator
     buildPerkMachine(PERK_DEFS[4], 23.2, -3, 17.2, 0);      // overcharge — vault
     buildPerkMachine(PERK_DEFS[5], 7.6, -3, 30.9, Math.PI);     // stamin — tunnels
     buildPerkMachine(PERK_DEFS[6], 12.0, 5, -26.8, 0);          // deadeye — roof
-    buildPerkMachine(PERK_DEFS[7], -19.4, 0, -2.2, 0);          // scav — medical
+    buildPerkMachine(PERK_DEFS[7], -17.6, 0, -2.2, 0);          // scav — medical
 
     buildWallBuy('smg', 12.5, 0, -2.8, 0);
     buildWallBuy('shotgun', 12.5, 0, 2.8, Math.PI);
@@ -475,6 +442,7 @@ window.UP = window.UP || {};
     buildWallBuy('dmr', -13.8, 0, -16, Math.PI / 2);
     buildWallBuy('ak', 13.8, 0, -26, -Math.PI / 2);
     buildWallBuy('sniper', 27.8, 0, -23, -Math.PI / 2);
+    buildWallBuy('sentinel', 13.48, 0, -7.6, -Math.PI / 2);
     buildWallBuy('smg', -9.7, -3, 24, Math.PI / 2);
 
     buildMysteryBox();
@@ -485,11 +453,6 @@ window.UP = window.UP || {};
   };
 
   function setPoweredVisuals(on) {
-    for (const m of MAC.perks) {
-      if (!m.needsPower) continue;
-      m.light.intensity = on ? 1.1 : 0;
-      m.panelMat.emissiveIntensity = on ? 0.7 : 0.12;
-    }
     if (MAC.pap) {
       MAC.pap.light.intensity = on ? 1.1 : 0;
       MAC.pap.slotMat.emissiveIntensity = on ? 1.0 : 0.15;
@@ -504,10 +467,17 @@ window.UP = window.UP || {};
     b.g.position.set(BOX_SPOTS[0].x, BOX_SPOTS[0].y, BOX_SPOTS[0].z);
     b.lid.rotation.x = 0;
     b.beam.intensity = 0.9;
+    MAC.ambientT = 0;
     MAC.papPending = null;
+    clearWorkpiece();
     MAC.generator.lever.rotation.x = -0.9;
     MAC.generator.lampMat.emissive.setHex(0xff2222);
-    for (const m of MAC.perks) { m.panelMat.emissiveIntensity = m.needsPower ? 0.12 : 0.7; m.light.intensity = m.needsPower ? 0 : 0.9; }
+    for (const m of MAC.perks) {
+      m.cabinet.readiness = m.needsPower ? 0 : 1;
+      m.cabinet.dispense = -1;
+      m.cabinet.parts.rotor.rotation.z = 0;
+      UP.Equipment.animateCabinet(m.cabinet, !m.needsPower, 0, 0);
+    }
     MAC.pap.light.intensity = 0;
     MAC.pap.slotMat.emissiveIntensity = 0.15;
     if (MAC.armor) MAC.armor.vestMat.emissiveIntensity = 0.5;
@@ -516,18 +486,19 @@ window.UP = window.UP || {};
   /* ===================  per-frame  =================== */
   MAC.update = function (dt, time) {
     const b = MAC.box;
-    // perk machine subtle pulse
+    const p = UP.Player.pos;
+    MAC.ambientT -= dt;
     for (const m of MAC.perks) {
-      if (m.panelMat.emissiveIntensity > (m.needsPower && !UP.Map.powerOn ? 0.12 : 0.7)) {
-        m.panelMat.emissiveIntensity = Math.max(m.panelMat.emissiveIntensity - dt * 1.5,
-          (m.needsPower && !UP.Map.powerOn ? 0.12 : 0.7));
-      }
-      if (!m.needsPower || UP.Map.powerOn) {
-        m.light.intensity = 0.75 + Math.sin(time * 2.4 + m.def.idx) * 0.25;
+      const powered = !m.needsPower || UP.Map.powerOn;
+      UP.Equipment.animateCabinet(m.cabinet, powered, dt, time + m.def.idx * 0.6);
+      const at = m.group.position;
+      if (powered && MAC.ambientT <= 0 && Math.hypot(at.x - p.x, at.y - p.y, at.z - p.z) < 3.4) {
+        UP.Audio.perkIdle(m.def.idx, { x: at.x, y: at.y + 1.1, z: at.z });
+        MAC.ambientT = 2.3;
       }
     }
     // pap gear spin
-    if (UP.Map.powerOn) MAC.pap.gear.rotation.z += dt * 1.2;
+    if (UP.Map.powerOn) MAC.pap.gear.rotation.z += dt * (MAC.papPending ? 6.2 : 1.2);
 
     // mystery box animation
     if (b.state === 'spinning') {
@@ -541,7 +512,7 @@ window.UP = window.UP || {};
         const ids = Object.keys(UP.Weapons.DEFS);
         const id = ids[b.cycleN % ids.length];
         for (const k in MAC.boxModels) MAC.boxModels[k].visible = false;
-        MAC.boxModels[id].visible = true;
+        boxModel(id).visible = true;
         b.shownId = id;
         b.offerId2 = id;
         UP.Audio.boxTick();
@@ -550,8 +521,9 @@ window.UP = window.UP || {};
         b.state = 'offer';
         b.offerT = 8;
         for (const k in MAC.boxModels) MAC.boxModels[k].visible = false;
-        MAC.boxModels[b.offerId].visible = true;
-        MAC.boxModels[b.offerId].position.y = 1.0;
+        const offer = boxModel(b.offerId);
+        offer.visible = true;
+        offer.position.y = 1.0;
         const def = UP.Weapons.DEFS[b.offerId];
         if (def.boxWeight <= 1) UP.Audio.boxRare(); // legendary!
         UP.HUD.announce(UP.Weapons.stats(def, 0).name, 1.6);
@@ -584,20 +556,24 @@ window.UP = window.UP || {};
       b.beam.intensity = 0.9 + Math.sin(time * 2) * 0.15;
       b.q.rotation.y = Math.sin(time) * 0.4;
     }
+    b.accent.emissiveIntensity = 0.4 + b.beam.intensity * 0.33;
 
     // pack-a-punch pending
     if (MAC.papPending) {
       MAC.papPending.t -= dt;
-      MAC.pap.slotMat.emissiveIntensity = 0.6 + Math.sin(time * 20) * 0.4;
+      const t = UP.clamp(MAC.papPending.t / 2.4, 0, 1);
+      MAC.pap.slotMat.emissiveIntensity = 0.64 + Math.sin(time * 6) * 0.2;
+      MAC.pap.tray.position.z = 0.42 - Math.sin(t * Math.PI) * 0.33;
       if (MAC.papPending.t <= 0) {
         const P = UP.Player;
-        const slot = MAC.papPending.slot;
-        const old = P.slots[slot];
-        P.upgradeWeapon(slot);
+        const { slot, weapon, cost } = MAC.papPending;
+        const upgraded = P.slots[slot] === weapon ? P.upgradeWeapon(slot) : null;
+        if (!upgraded) P.points += cost;
+        clearWorkpiece();
         MAC.papPending = null;
         MAC.pap.slotMat.emissiveIntensity = 1.0;
         UP.Audio.papDone();
-        UP.HUD.announce('WEAPON UPGRADED', 1.8);
+        UP.HUD.announce(upgraded ? 'WEAPON UPGRADED' : 'UPGRADE REFUNDED', 1.8);
       }
     }
   };

@@ -46,6 +46,7 @@
   </div>
   <div id="hitmarker"><span></span><span></span><span></span><span></span></div>
   <div id="hs-pop">HEADSHOT</div>
+  <div id="combat-points" aria-hidden="true"></div>
 
   <div id="interact"></div>
 
@@ -84,8 +85,7 @@
     <div id="credits" hidden>
       <p class="credits-name">A GAME BY <b>SANOS</b></p>
       <p>UNDEAD PROTOCOL &mdash; a round-based zombie survival FPS.</p>
-      <p>Built with HTML5, JavaScript and Three.js (r128). All 3D models, textures,
-         animations and sounds are generated procedurally at runtime &mdash; no external assets.</p>
+      <p>Built with Three.js. Original models authored in Blender and sounds synthesized in the browser.</p>
       <p>Inspired by Call of Duty: Zombies and Killing Floor.</p>
       <p class="credits-repo">Source code &mdash; github.com/sanosyy/undeadprotocol</p>
     </div>
@@ -113,6 +113,7 @@
         <option value="low">Low</option>
         <option value="medium" selected>Medium</option>
         <option value="high">High</option>
+        <option value="ultra">Ultra</option>
       </select>
       <label>Blood Effects</label>
       <select id="set-blood">
@@ -163,8 +164,13 @@
 <script src="js/utils.js"></script>
 <script src="js/settings.js"></script>
 <script src="js/audio.js"></script>
+<script src="js/equipment-model-data.js"></script>
+<script src="js/equipment-atlas-data.js"></script>
+<script src="js/equipment-surfaces.js"></script>
+<script src="js/equipment-model.js"></script>
 <script src="js/weapons.js"></script>
 <script src="js/navigation.js"></script>
+<script src="js/map-details.js"></script>
 <script src="js/map.js"></script>
 <script src="js/zombie-model-data.js"></script>
 <script src="js/zombie-model.js"></script>
@@ -174,6 +180,7 @@
 <script src="js/powerups.js"></script>
 <script src="js/hud.js"></script>
 <script src="js/game.js"></script>
+<script src="js/render-pipeline.js"></script>
 <script src="js/main.js"></script>
 </body>
 </html>
