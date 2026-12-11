@@ -83,18 +83,34 @@ window.UP = window.UP || {};
     return new T.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: intensity, roughness: 0.3 });
   }
 
+  function receiverGeometry(width, height, depth) {
+    if (Math.min(width, height, depth) < 0.037) return new T.BoxGeometry(width, height, depth);
+    const corner = Math.min(width, height, depth) * 0.13;
+    const x = width / 2 - corner, y = height / 2 - corner;
+    const profile = new T.Shape();
+    profile.moveTo(-x, -y);
+    profile.lineTo(x, -y);
+    profile.lineTo(x, y);
+    profile.lineTo(-x, y);
+    profile.closePath();
+    return new T.ExtrudeGeometry(profile, {
+      depth: depth - 2 * corner, bevelEnabled: true,
+      bevelThickness: corner, bevelSize: corner, bevelSegments: 1, steps: 1,
+    }).translate(0, 0, corner - depth / 2);
+  }
+
   /* Build a weapon 3D model. Local forward axis = -z (camera space).
      Returns Group with userData {muzzle, mag, magHomeY}. */
   function buildModel(def, tier = 0) {
     const g = new T.Group();
     const M = def.model;
-    const steel = _m(M.color);
-    const dark = _m(0x14161a, 0, 0.35, 0.55);
-    const wood = _m(0x6b4a26, 0, 0.05, 0.85);
+    const steel = _m(new T.Color(M.color).lerp(new T.Color(0x667279), 0.27), 0, 0.32, 0.43);
+    const dark = _m(0x242a2e, 0, 0.15, 0.66);
+    const wood = _m(0x884c32, 0, 0.03, 0.72);
     const glowColor = PAP_COLORS[tier] || 0x000000;
 
     const box = (w, h, d, mat, x, y, z, rx = 0, ry = 0, rz = 0) => {
-      const m = new T.Mesh(new T.BoxGeometry(w, h, d), mat);
+      const m = new T.Mesh(receiverGeometry(w, h, d), mat);
       m.position.set(x, y, z); m.rotation.set(rx, ry, rz);
       g.add(m); return m;
     };
@@ -111,16 +127,20 @@ window.UP = window.UP || {};
 
     if (K === 'pistol') {
       box(0.046, 0.05, 0.28, steel, 0, 0.035, -0.06);              // slide
-      box(0.05, 0.02, 0.09, dark, 0, 0.04, -0.10);                  // ejection port
+      box(0.002, 0.018, 0.061, dark, 0.0235, 0.044, -0.082);        // ejection port
       box(0.044, 0.042, 0.24, dark, 0, -0.005, -0.03);              // frame
       cyl(0.011, 0.011, 0.06, dark, 0, 0.035, -0.23);               // barrel tip
       box(0.042, 0.14, 0.06, dark, 0, -0.085, 0.055, 0.30);         // grip
-      box(0.048, 0.11, 0.02, wood, 0, -0.09, 0.055, 0.30);          // grip plates
+      box(0.048, 0.11, 0.053, wood, 0, -0.088, 0.055, 0.30);         // grip plates
+      for (let i = 0; i < 5; i++) {
+        box(0.047, 0.026, 0.003, dark, 0, 0.039, 0.022 + i * 0.009, 0.22);
+      }
       box(0.012, 0.01, 0.1, dark, 0, -0.048, -0.05);                // trigger guard bottom
       box(0.012, 0.035, 0.012, dark, 0, -0.03, -0.09);             // guard front
       box(0.014, 0.022, 0.02, steel, 0, 0.058, 0.08);               // hammer
       box(0.02, 0.014, 0.016, dark, 0, 0.066, 0.06);                 // rear sight
       box(0.008, 0.016, 0.012, dark, 0, 0.066, -0.185);             // front sight
+      box(0.004, 0.003, 0.003, _m(0xcbd494, 0.28), 0, 0.072, -0.178);
       mag = box(0.036, 0.02, 0.05, steel, 0, -0.03, 0.05, 0.3);     // mag base
       muzzleZ = -0.26; barrelY = 0.035;
     } else if (K === 'smg') {

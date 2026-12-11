@@ -7,9 +7,9 @@ and Killing Floor.
 ## Run it
 
 Just open `index.html` in any modern desktop browser (Chrome / Edge / Firefox).
-No server, build step or internet connection required — Three.js is vendored
-in `js/vendor/` and every texture, model and sound is generated procedurally at
-runtime.
+No server, build step or internet connection required. Three.js and the
+exported infected models ship with the game. Textures and audio are generated
+in the browser.
 
 ## Controls
 
@@ -59,6 +59,14 @@ windows — repair them for points.
   HUD and game-round logic are separate modules behind the `UP` namespace.
 - All audio is synthesized with WebAudio (spatial panners for zombie groans,
   footsteps and explosions).
-- Zombies are pooled (30 bodies) with a navigation graph + line-of-sight
-  steering; rounds cap concurrent zombies per graphics quality.
+- Zombies are pooled (30 bodies). The horde shares routes built from the
+  facility's walkable surfaces and colliders, with door state applied to each
+  route. Graphics presets cap concurrent zombies.
+- Infected models use shared, texture-free geometry with a lightweight rig.
+  Edit the source in `art/build_zombie_models.py`. To regenerate the checked-in
+  asset, run `blender --background --factory-startup --python art/build_zombie_models.py`.
 - Settings and best-run stats persist in `localStorage`.
+
+## Tests
+
+Run `node --test test/zombie-navigation.test.js` with Node.js 20 or newer.

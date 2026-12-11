@@ -1,6 +1,6 @@
 /* UNDEAD PROTOCOL — map.js
    The Blacksite-7 research facility: geometry, doors, barricaded windows,
-   ramps, collision, navigation graph, lights and atmosphere. */
+   ramps, collision, lights and atmosphere. */
 'use strict';
 window.UP = window.UP || {};
 (function () {
@@ -15,7 +15,8 @@ window.UP = window.UP || {};
     doors: [],
     windows: [],
     vents: [],
-    nodes: [], edges: [],
+    walkSurfaces: [],
+    doorRevision: 0,
     rooms: {},
     lights: [],
     blackout: false,
@@ -58,14 +59,18 @@ window.UP = window.UP || {};
   }
 
   function roomFloor(x1, z1, x2, z2, y, mat) {
-    M.floors.push({ x1, z1, x2, z2, y });
+    const surface = { x1, z1, x2, z2, y };
+    M.floors.push(surface);
+    M.walkSurfaces.push(surface);
     const m = slab(x1, z1, x2, z2, y - 0.1, y, mat, false, true);
     m.material.map && (m.material.map.repeat.set(Math.abs(x2 - x1) / 4, Math.abs(z2 - z1) / 4));
     return m;
   }
 
   function rampFloor(x1, z1, x2, z2, axis, from, to, y0, y1, mat) {
-    M.floors.push({ x1, z1, x2, z2, axis, from, to, y0, y1 });
+    const surface = { x1, z1, x2, z2, axis, from, to, y0, y1 };
+    M.floors.push(surface);
+    M.walkSurfaces.push(surface);
     const len = axis === 'z' ? Math.abs(z2 - z1) : Math.abs(x2 - x1);
     const m = new T.Mesh(new T.BoxGeometry(axis === 'x' ? len : Math.abs(x2 - x1), 0.25,
       axis === 'z' ? len : Math.abs(z2 - z1)), mat);
@@ -108,7 +113,7 @@ window.UP = window.UP || {};
   /* w = opening width, h = door height, side = which face the sign renders on,
      wallTop = top of the wall containing this door; a lintel is built above
      the opening so there's no see-through gap over the door. */
-  function makeDoor(id, name, cost, needsPower, x, z, along, yBase, nodeA, nodeB, roomId, roomsOpen, w = 4, h = 2.6, side = -1, wallTop = 0) {
+  function makeDoor(id, name, cost, needsPower, x, z, along, yBase, roomId, roomsOpen, w = 4, h = 2.6, side = -1, wallTop = 0) {
     const group = new T.Group();
     const mat = new T.MeshStandardMaterial({ map: UP.Tex.hazard(2, 2), roughness: 0.7, metalness: 0.4 });
     const panel = new T.Mesh(new T.BoxGeometry(along === 'z' ? w : 0.24, h, along === 'z' ? 0.24 : w), mat);
@@ -161,7 +166,7 @@ window.UP = window.UP || {};
     M.losBlockers.push(collider);
     M.raycastStatics.push(panel);
 
-    const door = { id, name, cost, needsPower, x, z, yBase, h, nodeA, nodeB, roomId,
+    const door = { id, name, cost, needsPower, x, z, yBase, h, roomId,
       roomsOpen: roomsOpen || [], panel, lampMat, collider, opened: false, anim: 0, dir: 0 };
     M.doors.push(door);
     return door;
@@ -249,8 +254,8 @@ window.UP = window.UP || {};
     buildGenerator();
     buildTunnels();
     buildStairwellAndRoof();
-    buildNavGraph();
     buildDoors();
+    UP.Navigation.build(M);
   };
 
   /* ---------- outdoor ---------- */
@@ -590,57 +595,19 @@ window.UP = window.UP || {};
     return m;
   }
 
-  /* ---------- navigation ---------- */
-  function buildNavGraph() {
-    const N = [
-      [0, 0, 0], [0, 0, -10], [0, 0, -16], [0, 0, -21], [-12, 0, -21], [12, 0, -21],
-      [16, 0, -22], [20.5, 0, -21], [8, 0, 0], [16, 0, 0], [-8, 0, 0], [-14, 0, 0],
-      [0, -1.5, 9], [0, -3, 14], [0, -3, 22], [12, -3, 20], [19, -3, 21],
-      [-15, 0, -22], [-20, 2.5, -22], [-20, 5, -25], [-12, 5, -25], [0, 5, -19], [10, 5, -21],
-      [7, -3, 29],
-      [-25.2, 4.6, -22],   // 24: top of the stairwell ramp (west end)
-      [-25.3, 5, -24.8],   // 25: landing NW corner (step-up point)
-    ];
-    M.nodes = N.map(n => ({ x: n[0], y: n[1], z: n[2], adj: [] }));
-    M.edges = [];
-    const edge = (a, b, door = null) => {
-      M.edges.push({ a, b, door });
-      M.nodes[a].adj.push({ to: b, door });
-      M.nodes[b].adj.push({ to: a, door });
-    };
-    // topology (door gating added by buildDoors via door.edgeIndex)
-    edge(0, 1); edge(1, 2); edge(2, 3); edge(3, 4); edge(3, 5);
-    edge(5, 6); edge(6, 7);
-    edge(0, 8); edge(8, 9);
-    edge(0, 10); edge(10, 11);
-    edge(0, 12); edge(12, 13); edge(13, 14);
-    edge(14, 15); edge(15, 16);
-    edge(14, 23); // tunnels east wing (Stamin-Up area)
-    // stairwell: up the ramp, then around the landing corner (never cut across)
-    edge(4, 17); edge(17, 18); edge(18, 24); edge(24, 25); edge(25, 19);
-    edge(19, 20); edge(20, 21); edge(21, 22);
-    M._edgeFn = edge;
-  }
-
   function buildDoors() {
-    // (id, name, cost, power, x, z, along, yBase, nodeA, nodeB, roomId, roomsOpen, w, h, signSide)
+    // (id, name, cost, power, x, z, along, yBase, roomId, roomsOpen, w, h, signSide)
     const defs = [
-      ['d1', 'LABORATORY', 750, false, 0, -6, 'z', 0, 0, 1, 'B', ['AB', 'B'], 4, 2.6, 1, 3.2],
-      ['d2', 'WEAPON STORAGE', 1000, false, 6, 0, 'x', 0, 0, 8, 'C', ['AC', 'C'], 2, 2.6, -1, 3.2],
-      ['d3', 'MEDICAL BAY', 750, false, -6, 0, 'x', 0, 0, 10, 'D', ['AD', 'D'], 2, 2.6, -1, 3.2],
-      ['d4', 'TUNNELS', 500, false, 0, 6, 'z', 0, 0, 12, 'F', ['AF', 'F'], 4, 2.6, -1, 3.2],
-      ['pd1', 'GENERATOR', 1250, false, 14, -22, 'x', 0, 5, 6, 'E', ['BE', 'E'], 4, 2.6, -1, 3.8],
-      ['d5', 'STAIRWELL', 1250, true, -14, -22, 'x', 0, 4, 17, 'S', ['S'], 2, 2.6, 1, 8.5],
-      ['pd3', 'ROOFTOP', 1500, true, -14, -25, 'x', 5, 19, 20, 'R', ['R'], 2, 2.2, -1, 7.2],
-      ['pd2', 'CONTAINMENT VAULT', 1000, true, 14, 20, 'x', -3, 15, 16, 'G', ['FG', 'G'], 4, 2.6, -1, -0.2],
+      ['d1', 'LABORATORY', 750, false, 0, -6, 'z', 0, 'B', ['AB', 'B'], 4, 2.6, 1, 3.2],
+      ['d2', 'WEAPON STORAGE', 1000, false, 6, 0, 'x', 0, 'C', ['AC', 'C'], 2, 2.6, -1, 3.2],
+      ['d3', 'MEDICAL BAY', 750, false, -6, 0, 'x', 0, 'D', ['AD', 'D'], 2, 2.6, -1, 3.2],
+      ['d4', 'TUNNELS', 500, false, 0, 6, 'z', 0, 'F', ['AF', 'F'], 4, 2.6, -1, 3.2],
+      ['pd1', 'GENERATOR', 1250, false, 14, -22, 'x', 0, 'E', ['BE', 'E'], 4, 2.6, -1, 3.8],
+      ['d5', 'STAIRWELL', 1250, true, -14, -22, 'x', 0, 'S', ['S'], 2, 2.6, 1, 8.5],
+      ['pd3', 'ROOFTOP', 1500, true, -14, -25, 'x', 5, 'R', ['R'], 2, 2.2, -1, 7.2],
+      ['pd2', 'CONTAINMENT VAULT', 1000, true, 14, 20, 'x', -3, 'G', ['FG', 'G'], 4, 2.6, -1, -0.2],
     ];
     for (const d of defs) makeDoor(...d);
-    // bind doors to nav edges: find edge spanning the two nodes
-    for (const door of M.doors) {
-      for (const e of M.edges) {
-        if ((e.a === door.nodeA && e.b === door.nodeB) || (e.a === door.nodeB && e.b === door.nodeA)) e.door = door;
-      }
-    }
   }
 
   /* -------------------------------------------------- runtime API */
@@ -666,40 +633,6 @@ window.UP = window.UP || {};
   M.segmentBlocked = function (x1, z1, x2, z2, y1 = 1.5, y2 = 1.5) {
     for (const c of M.losBlockers) if (UP.segHitsAABB3D(x1, y1, z1, x2, y2, z2, c)) return true;
     return false;
-  };
-
-  M.nearestNode = function (x, y, z) {
-    let best = 0, bd = 1e9;
-    for (let i = 0; i < M.nodes.length; i++) {
-      const n = M.nodes[i];
-      const d = (n.x - x) * (n.x - x) + (n.z - z) * (n.z - z) + (n.y - y) * (n.y - y) * 3;
-      if (d < bd) { bd = d; best = i; }
-    }
-    return best;
-  };
-
-  /* BFS path nodeA -> nodeB through open doors. Returns array of node indices or null. */
-  M.findPath = function (a, b) {
-    if (a === b) return [b];
-    const prev = new Array(M.nodes.length).fill(-1);
-    const seen = new Array(M.nodes.length).fill(false);
-    const q = [a]; seen[a] = true;
-    while (q.length) {
-      const cur = q.shift();
-      for (const e of M.nodes[cur].adj) {
-        if (seen[e.to]) continue;
-        if (e.door && !e.door.opened) continue;
-        seen[e.to] = true; prev[e.to] = cur;
-        if (e.to === b) {
-          const path = [b];
-          let p = b;
-          while (prev[p] !== -1) { p = prev[p]; path.unshift(p); }
-          return path;
-        }
-        q.push(e.to);
-      }
-    }
-    return null;
   };
 
   M.setPower = function (on) {
@@ -747,7 +680,9 @@ window.UP = window.UP || {};
   };
 
   M.openDoor = function (door) {
+    if (door.opened) return;
     door.opened = true;
+    M.doorRevision++;
     door.dir = 1;
     const i = M.colliders.indexOf(door.collider);
     if (i >= 0) M.colliders.splice(i, 1);
@@ -759,6 +694,7 @@ window.UP = window.UP || {};
   };
 
   M.resetDynamic = function () {
+    M.doorRevision++;
     for (const d of M.doors) {
       d.opened = false; d.anim = 0; d.dir = 0;
       d.panel.position.y = d.yBase + d.h / 2;

@@ -76,8 +76,11 @@ window.UP = window.UP || {};
       }
     }
     if (hurtPlayer) {
-      const d = Math.hypot(P.pos.x - pos.x, P.pos.z - pos.z);
-      if (d < radius) P.damage(Math.min(30, dmg * 0.25 * (1 - d / radius)), pos);
+      const y = P.pos.y + 0.9;
+      const d = Math.hypot(P.pos.x - pos.x, y - pos.y, P.pos.z - pos.z);
+      if (d < radius && !UP.Map.segmentBlocked(pos.x, pos.z, P.pos.x, P.pos.z, pos.y, y)) {
+        P.damage(Math.min(30, dmg * 0.25 * (1 - d / radius)), pos);
+      }
     }
   };
 
@@ -154,14 +157,14 @@ window.UP = window.UP || {};
       UP.HUD.announce(`ROUND ${r}`, 2.2);
     }
     G.toSpawn = count;
-    G.spawnInterval = Math.max(0.5, 2.3 - r * 0.08);
-    G.spawnTimer = 1.2;
+    G.spawnInterval = Math.max(0.55, 1.85 - r * 0.075);
+    G.spawnTimer = 0.55;
     UP.Audio.roundStart();
   };
 
   G.endRound = function () {
     G.state = 'intermission';
-    G.intermission = 9;
+    G.intermission = 7;
     UP.Audio.roundClear();
     UP.HUD.announce('AREA CLEAR', 2);
   };
@@ -173,15 +176,16 @@ window.UP = window.UP || {};
     for (const w of Map.windows) {
       if (!Map.rooms[w.roomId].accessible) continue;
       const d = UP.dist2(w.cx, w.cz, P.pos.x, P.pos.z);
-      let weight = 1.4;
-      if (d > 42) weight = 0.25;
-      if (d < 7) weight = 0.5;
-      if (w.queue >= 2) weight = 0.08;
+      let weight = 2 / (1 + Math.abs(d - 14) * 0.14);
+      if (w.queue >= 2) weight *= 0.14;
+      if (w.count === 0) weight *= 1.28;
       entries.push([{ win: w }, weight]);
     }
     for (const v of Map.vents) {
       if (!Map.rooms[v.roomId].accessible) continue;
-      entries.push([{ vent: v }, 0.55]);
+      if (Math.abs(v.y - P.pos.y) > 2) continue;
+      const d = UP.dist2(v.x, v.z, P.pos.x, P.pos.z);
+      entries.push([{ vent: v }, d < 6 ? 0.12 : 0.55]);
     }
     if (!entries.length) return null;
     return UP.weightedChoice(entries);
@@ -192,28 +196,26 @@ window.UP = window.UP || {};
     if (Z.countAlive() >= G.aliveCap) return false;
     const pt = pickSpawnPoint();
     if (!pt) return false;
-    let type = Z.rollType(G.round);
-    let loot = false;
-    if (G.pendingLoot) { loot = true; G.pendingLoot = false; }
-    if (pt.win) Z.spawnAtWindow(pt.win, type, G.round, loot);
-    else Z.spawnAtVent(pt.vent, type, G.round, loot);
-    return true;
+    const type = Z.rollType(G.round);
+    const z = pt.win ? Z.spawnAtWindow(pt.win, type, G.round, G.pendingLoot) :
+      Z.spawnAtVent(pt.vent, type, G.round, G.pendingLoot);
+    if (z) G.pendingLoot = false;
+    return !!z;
   }
 
   function spawnBoss() {
     const Map = UP.Map, P = UP.Player;
-    // prefer a vent in an accessible room, else a window room
     const vents = Map.vents.filter(v => Map.rooms[v.roomId].accessible);
-    let vent = null;
-    if (vents.length) {
-      vents.sort((a, b) => UP.dist2(b.x, b.z, P.pos.x, P.pos.z) - UP.dist2(a.x, a.z, P.pos.x, P.pos.z));
-      vent = vents[0];
-    } else {
-      vent = { x: P.pos.x + 6, y: P.pos.y, z: P.pos.z };
+    const distance = (x, y, z) => Math.hypot(x - P.pos.x, z - P.pos.z, 4 * (y - P.pos.y));
+    const sources = vents.map(vent => ({ vent, distance: distance(vent.x, vent.y, vent.z) }));
+    for (const win of Map.windows) {
+      if (Map.rooms[win.roomId].accessible) sources.push({ win, distance: distance(win.cx, 0, win.cz) });
     }
-    const z = UP.Zombies.spawnBoss(vent, G.round);
+    // Give the player room to react while keeping the boss in the current area.
+    sources.sort((a, b) => Math.abs(a.distance - 14) - Math.abs(b.distance - 14));
+    const z = UP.Zombies.spawnBoss(sources[0], G.round);
     if (z) {
-      UP.Audio.bossRoar({ x: vent.x, y: vent.y + 1, z: vent.z });
+      UP.Audio.bossRoar({ x: z.x, y: z.y + 1, z: z.zc });
       UP.HUD.eventBanner('WARNING: CONTAINMENT BREACH — PATIENT ZERO ACTIVE', 4);
     }
   }
@@ -369,7 +371,7 @@ window.UP = window.UP || {};
     UP.Powerups.clear();
     UP.Player.reset();
     G.state = 'intermission';
-    G.intermission = 5;
+    G.intermission = 3;
     G.round = 0;
     G.toSpawn = 0;
     G.hordeT = 0;
