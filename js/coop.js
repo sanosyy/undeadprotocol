@@ -263,14 +263,15 @@
     if (Array.isArray(frame.ammo)) {
       partner.slots.forEach((w, i) => {
         const ammo = frame.ammo[i];
-        if (Array.isArray(ammo) && ammo.length === 4 && ammo[0] === w.roomWeapon &&
+        if (w && Array.isArray(ammo) && ammo.length === 4 && ammo[0] === w.roomWeapon &&
             ammo[1] === w.roomAmmo && Number.isInteger(ammo[2]) && Number.isInteger(ammo[3])) {
           w.mag = UP.clamp(ammo[2], 0, w.stats.mag);
           w.reserve = UP.clamp(ammo[3], 0, w.stats.reserve);
         }
       });
       if (frame.cur === 0 || frame.cur === 1) {
-        if (frame.ammo[frame.cur]?.[0] === partner.slots[frame.cur].roomWeapon &&
+        const selected = partner.slots[frame.cur];
+        if (selected && frame.ammo[frame.cur]?.[0] === selected.roomWeapon &&
             (!partner.selectedId || frame.ammo.some(ammo => ammo?.[0] === partner.selectedId))) partner.cur = frame.cur;
       }
     }
@@ -281,7 +282,7 @@
       if (!Array.isArray(shot) || shot.length !== 8 || !shot.every(Number.isFinite) || current.shotBudget < 1) continue;
       const [id, ox, oy, oz, dx, dy, dz, firedAt] = shot;
       if (firedAt + 0.012 < current.nextShot) continue;
-      const w = partner.slots.find(item => item.roomWeapon === id);
+      const w = partner.slots.find(item => item?.roomWeapon === id);
       if (!w) continue;
       if (Math.hypot(ox - x, oz - z) > 1 || oy < y + 0.5 || oy > y + 2.15 ||
           UP.Map.segmentBlocked(x, z, ox, oz, y + (partner.crouch ? 1.05 : 1.65), oy)) continue;
@@ -314,7 +315,7 @@
       papBusy: !!UP.Machines.papPending,
       health: partner.health, maxHealth: partner.maxHealth, armor: partner.armor, perks: partner.perks,
       reviveUsed: !!partner.reviveUsed, life: [partner.dead, partner.bleed, partner.reviveProgress], spawn: partner.spawn,
-      weapons: partner.slots.map(w => [w.def.id, w.tier, w.roomWeapon, w.roomAmmo, w.mag, w.reserve]),
+      weapons: partner.slots.map(w => w && [w.def.id, w.tier, w.roomWeapon, w.roomAmmo, w.mag, w.reserve]),
       selectedId: partner.selectedId, hit: partner.hitFeedback, note: partner.notify,
       ping: current.ping,
       prep: preparing() ? [G.round, current.prep.kit, current.prep.repairs, current.kitChoice, current.waveReady] : null,

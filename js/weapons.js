@@ -12,7 +12,7 @@ window.UP = window.UP || {};
       boxWeight:2, cost:0 },
     ranger: { id:'ranger', name:'RANGER CARBINE', kind:'rifle', sound:'rifle', dmg:24, head:2.0, rpm:540, auto:true,
       mag:30, reserve:180, reload:2.3, spread:0.02, adsSpread:0.35, recoil:0.016, range:30, adsFov:58,
-      boxWeight:3, cost:0 },
+      boxWeight:3, cost:950 },
     smg: { id:'smg', name:'KOMPAKT-9 SMG', kind:'smg', sound:'smg', dmg:16, head:1.8, rpm:900, auto:true,
       mag:32, reserve:224, reload:1.9, spread:0.028, adsSpread:0.45, recoil:0.012, range:18, adsFov:60,
       boxWeight:5, cost:1000 },

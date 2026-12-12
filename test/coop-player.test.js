@@ -32,6 +32,15 @@ test('partner combat awards and purchases use only the partner balance', () => {
   assert.equal(host.pointsEarned, 0);
 });
 
+test('the partner starts with one pistol and fills the empty slot on the first purchase', () => {
+  const { guest } = players();
+  assert.equal(guest.curWeapon().def.id, 'm1911');
+  assert.equal(guest.slots[1], null);
+  assert.equal(guest.giveWeapon('ranger'), 1);
+  assert.equal(guest.curWeapon().def.id, 'ranger');
+  assert.equal(guest.slots[0].def.id, 'm1911');
+});
+
 test('a co-op kit needs agreement and proximity, and pays out once per break', () => {
   const { UP, host, guest } = players();
   const prep = UP.CoopPrep.create(3);

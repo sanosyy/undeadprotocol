@@ -33,6 +33,9 @@ downed teammate to revive them. If they bleed out, they spectate until the
 next round. The run ends when neither player can keep fighting. Press **G**
 to ping a location for your teammate.
 
+Both players spawn with the M1911 and an empty second slot. The Ranger is
+available for 950 points on the west wall of Security Quarters.
+
 After each wave you have up to 18 seconds to get ready. Meet your teammate
 within about three meters and choose **3** for ammo or **4** for armor. Both
 have to choose the same kit. Repair at least one plank each during the break

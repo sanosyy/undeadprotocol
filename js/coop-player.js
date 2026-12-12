@@ -66,7 +66,7 @@
       perks: {}, dead: false, bleed: 0, reviveProgress: 0, lastHurt: -10,
       points: 500, pointsEarned: 0, kills: 0, headshots: 0,
       notify: null, hitFeedback: null,
-      cur: 1, selectedId: null, slots: [weapon('m1911', 0), weapon('ranger', 0)],
+      cur: 0, selectedId: null, slots: [weapon('m1911', 0), null],
       held: false, action: null, repairT: 0, drinkT: 0, busy: 0, spawnId: 0, spawn: null,
       addPoints: P.addPoints, spend: P.spend,
       curWeapon() { return this.slots[this.cur]; },

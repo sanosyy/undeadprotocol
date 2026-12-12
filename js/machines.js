@@ -466,6 +466,7 @@ window.UP = window.UP || {};
     buildWallBuy('smg', -9.7, -3, 24, Math.PI / 2);
     buildWallBuy('lmg', -4.22, -3, 38.8, Math.PI / 2);
     buildWallBuy('sidewinder', 2.76, 0, -5.77, 0);
+    buildWallBuy('ranger', -5.75, 0, -2.88, Math.PI / 2);
     buildWallBuy('rivet', 28.78, 0, 1.32, -Math.PI / 2);
 
     buildMysteryBox();

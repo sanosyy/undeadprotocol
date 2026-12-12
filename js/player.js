@@ -243,7 +243,6 @@ window.UP = window.UP || {};
     }
     P.cur = 0;
     P.giveWeapon('m1911', 0);
-    P.giveWeapon('ranger', 0);
     clearProjectiles();
   };
 
@@ -329,6 +328,8 @@ window.UP = window.UP || {};
   P.tryFire = function (dt) {
     const w = P.curWeapon();
     if (!w || P.reloading > 0 || P.switching > 0 || P.dead || P.busy > 0 || P.drinkT > 0) return;
+    const guest = UP.Coop?.isGuest();
+    if (guest && w.roomWeapon === undefined) return;
     const st = w.stats;
     if (!P.burst && (!P.fireHeld || (!w.def.auto && P.semiLatch))) return;
     if (P.time < P.nextShot) return;
@@ -346,7 +347,6 @@ window.UP = window.UP || {};
     P.nextShot = P.time + 60 / rpm + (w.def.burst && P.burst === 0 ? 0.19 : 0);
     w.mag--;
 
-    const guest = UP.Coop?.isGuest();
     const pellets = guest ? 1 : w.def.pellets || 1;
     const muzzleWorld = w.muzzle.getWorldPosition(new T.Vector3());
 
