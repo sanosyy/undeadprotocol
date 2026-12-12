@@ -12,6 +12,7 @@ window.UP = window.UP || {};
     armored: { hp: 1.9, speed: 1.85, dmg: 25, scale: 1.06, skin: 0xa5b19d, cloth: 0x5e7089, bodyMult: 0.6, vest: true },
     crawler: { hp: 0.5, speed: 1.35, dmg: 12, scale: 0.92, skin: 0xb3a280, cloth: 0x766656, bodyMult: 1.0, low: true },
     exploder:{ hp: 0.65, speed: 2.75, dmg: 0, scale: 1.0, skin: 0xc2c14a, cloth: 0x6a6a2a, bodyMult: 1.0, explode: true },
+    beacon:  { hp: 0.92, speed: 1.95, dmg: 18, scale: 1.03, skin: 0xbba9b7, cloth: 0x75456c, bodyMult: 1.0, signal: true },
     brute:   { hp: 2.2, speed: 1.5, dmg: 35, scale: 1.24, skin: 0x849472, cloth: 0x645260, bodyMult: 0.85, wide: true },
     boss:    { hp: 1.0, speed: 2.35, dmg: 50, scale: 1.21, skin: 0xae786a, wide: true, cloth: 0x525f73, bodyMult: 0.9, boss: true },
   };
@@ -36,6 +37,7 @@ window.UP = window.UP || {};
     if (r >= 3) mix.push(['runner', 2 + r * 0.9]);
     if (r >= 5) mix.push(['crawler', 1 + r * 0.25]);
     if (r >= 6) mix.push(['armored', 2 + r * 0.5]);
+    if (r >= 7) mix.push(['beacon', 1.1 + r * 0.11]);
     if (r >= 8) mix.push(['exploder', 1 + r * 0.35]);
     if (r % 5 === 0) mix.push(['brute', 3 + r * 0.4]);
     if (r >= 9) mix.push(['brute', 0.6]);
@@ -91,12 +93,14 @@ window.UP = window.UP || {};
     z.state = 'rise'; z.stateT = 0;
     z.routeTarget = null; z.routeT = 0;
     z.attackCd = 0; z.flashT = 0; z.enrageT = 0; z.spitCd = 3;
+    z.chillT = 0;
+    z.signalCd = 4.8;
     z.beeped = false; z.dead = false; z.breaking = false;
     z.win = null; z.yaw = 0;
     z.stepT = 0; z.groanT = UP.rand(2, 6);
     z.phase = Math.random() * 10;
     const style = cfg.boss ? 'boss' : cfg.vest ? 'armored' : cfg.explode ? 'exploder' : cfg.low ? 'crawler' : 'base';
-    const eye = lootGlow ? 0xffda55 : cfg.boss ? 0xa2dfed : cfg.explode ? 0xffa22d : 0xff7938;
+    const eye = lootGlow ? 0xffda55 : cfg.boss ? 0xa2dfed : cfg.signal ? 0xff77b5 : cfg.explode ? 0xffa22d : 0xff7938;
     UP.ZombieModel.setStyle(z, style, cfg.skin, cfg.cloth, eye);
     const s = cfg.scale;
     const width = cfg.wide ? 1.13 : typeName === 'runner' ? 0.9 : 1;
@@ -170,7 +174,7 @@ window.UP = window.UP || {};
   Z.snapshot = function () {
     return Z.alive.map(z => [
       z.slot, z.serial, z.type, z.x, z.group.position.y, z.zc, z.group.rotation.y,
-      z.group.rotation.x, z.state, z.stateT, z.phase, z.hp, z.maxHp, z.loot, z.flashT > 0,
+      z.group.rotation.x, z.state, z.stateT, z.phase, z.hp, z.maxHp, z.loot, z.flashT > 0, z.chillT > 0,
     ]);
   };
 
@@ -190,8 +194,8 @@ window.UP = window.UP || {};
   Z.applySnapshot = function (rows, round) {
     const slots = new Set();
     for (const row of rows.slice(0, Z.pool.length)) {
-      if (!Array.isArray(row) || row.length !== 15) continue;
-      const [slot, serial, type, x, y, zc, yaw, tilt, state, stateT, phase, hp, maxHp, loot, flash] = row;
+      if (!Array.isArray(row) || row.length !== 16) continue;
+      const [slot, serial, type, x, y, zc, yaw, tilt, state, stateT, phase, hp, maxHp, loot, flash, chilled] = row;
       if (!Number.isInteger(slot) || !Object.hasOwn(TYPES, type) || typeof state !== 'string' ||
           ![serial, x, y, zc, yaw, tilt, stateT, phase, hp, maxHp].every(Number.isFinite)) continue;
       const z = Z.pool[slot];
@@ -211,8 +215,7 @@ window.UP = window.UP || {};
       z.dead = state === 'die';
       const paint = z.model.paint;
       if (z.dead) paint.eyeLevel.value = 0;
-      paint.flashColor.value.setHex(flash ? 0xff351b : 0xe99932);
-      paint.flashLevel.value = flash ? 0.45 : z.loot ? 0.18 : 0;
+      paintStatus(z, flash, chilled);
       if (!z.dead) animateWalk(z, moving);
     }
     for (const z of [...Z.alive]) if (!slots.has(z.slot)) Z.release(z);
@@ -278,6 +281,36 @@ window.UP = window.UP || {};
       !UP.Map.segmentBlocked(z.x, z.zc, p.x, p.z, z.y + 0.95, p.y + (player.crouch ? 0.65 : 0.95));
   }
 
+  function paintStatus(z, flash, chilled) {
+    const paint = z.model.paint;
+    const signaling = z.state === 'signal';
+    paint.flashColor.value.setHex(flash ? 0xff351b : chilled ? 0x87dfff : signaling ? 0xe86ace : 0xe99932);
+    paint.flashLevel.value = flash ? 0.45 : chilled ? 0.34 : signaling ? 0.3 : z.loot ? 0.18 : 0;
+  }
+
+  Z.chill = function (z, duration) {
+    if (!z.dead && !z.cfg.boss) z.chillT = Math.max(z.chillT, duration);
+  };
+
+  Z.chillNear = function (point, radius, duration) {
+    for (const z of Z.alive) {
+      if (z.dead || Math.hypot(z.x - point.x, z.y + 0.72 - point.y, z.zc - point.z) >= radius) continue;
+      if (!UP.Map.segmentBlocked(point.x, point.z, z.x, z.zc, point.y, z.y + 0.72)) Z.chill(z, duration);
+    }
+  };
+
+  function signalHorde(z) {
+    let alerted = 0;
+    for (const other of Z.alive) {
+      if (other === z || other.dead || other.cfg.boss || Math.abs(z.y - other.y) > 1.25 ||
+          UP.dist2(z.x, z.zc, other.x, other.zc) > 7) continue;
+      if (UP.Map.segmentBlocked(z.x, z.zc, other.x, other.zc, z.y + 1, other.y + 1)) continue;
+      other.enrageT = Math.max(other.enrageT, 3.0);
+      if (++alerted === 5) break;
+    }
+    UP.Audio.zAttack({ x: z.x, y: z.y + 1.4, z: z.zc });
+  }
+
   Z.update = function (dt, host, game, partner = null) {
     const nav = UP.Navigation;
     const primary = host.dead && partner && !partner.dead ? partner : host;
@@ -287,13 +320,9 @@ window.UP = window.UP || {};
       z.stateT += dt;
       z.flashT -= dt; z.enrageT -= dt; z.attackCd -= dt;
       const paint = z.model.paint;
-      if (z.flashT > 0) {
-        paint.flashColor.value.setHex(0xff351b);
-        paint.flashLevel.value = 0.45;
-      } else if (z.loot) {
-        paint.flashColor.value.setHex(0xe99932);
-        paint.flashLevel.value = 0.18;
-      } else paint.flashLevel.value = 0;
+      z.chillT = Math.max(0, z.chillT - dt);
+      if (z.cfg.signal) z.signalCd -= dt;
+      paintStatus(z, z.flashT > 0, z.chillT > 0);
 
       if (z.state === 'die') {
         leaveBarricade(z);
@@ -317,6 +346,7 @@ window.UP = window.UP || {};
       const dx = px - z.x, dz = pz - z.zc;
       const distP = Math.hypot(dx, dz);
       let target = null, speed = z.speed * (z.enrageT > 0 ? 1.12 : 1);
+      if (z.chillT > 0) speed *= 0.49;
 
       if (z.state === 'toWindow') {
         const w = z.win;
@@ -338,7 +368,6 @@ window.UP = window.UP || {};
         else if (z.stateT > Math.max(0.68, 1.05 - z.round * 0.018)) {
           z.stateT = 0;
           UP.Map.breakBarricade(w);
-          UP.Audio.plankBreak({ x: w.cx, y: 1, z: w.cz });
           if (game.onPlankBroken) game.onPlankBroken(w);
         }
       } else if (z.state === 'vault') {
@@ -372,12 +401,24 @@ window.UP = window.UP || {};
           game.onZombieKilled(z, false, true, player);
           continue;
         }
+      } else if (z.state === 'signal') {
+        if (z.chillT > 0 || z.stateT >= 0.65) {
+          if (z.chillT <= 0) signalHorde(z);
+          z.state = 'chase';
+          z.signalCd = 7.5;
+          z.routeT = 0;
+        }
       } else {
         if (z.cfg.explode && canReachPlayer(z, player, 2.65)) {
           z.state = 'windup'; z.stateT = 0; z.beeped = true;
           UP.Audio.exploderBeep({ x: z.x, y: z.y + 1, z: z.zc });
         } else if (z.dmg > 0 && z.attackCd <= 0 && canReachPlayer(z, player, z.cfg.boss ? 2.15 : 1.72)) {
           z.state = 'attack'; z.stateT = 0; z.hitDone = false;
+        } else if (z.cfg.signal && z.signalCd <= 0 && z.chillT <= 0 && canReachPlayer(z, player, 12)) {
+          z.state = 'signal';
+          z.stateT = 0;
+          z.yaw = Math.atan2(dx, dz);
+          UP.Audio.groan({ x: z.x, y: z.y + 1.4, z: z.zc });
         } else if (!canReachPlayer(z, player, 0.94)) {
           z.routeT -= dt;
           if (z.routeT <= 0) {
@@ -483,7 +524,7 @@ window.UP = window.UP || {};
     z.state = 'vault'; z.stateT = 0;
     z.vFromX = z.x; z.vFromZ = z.zc;
     z.vToX = w.cx - w.outX * 1.25; z.vToZ = w.cz - w.outZ * 1.25;
-    UP.Audio.plankBreak({ x: w.cx, y: 1, z: w.cz });
+    UP.Audio.zStep({ x: w.cx, y: 1, z: w.cz });
   }
 
   function fireSpit(z, player) {
@@ -537,6 +578,10 @@ window.UP = window.UP || {};
       body.rotation.x = -0.25 + Math.sin(z.stateT * 36) * 0.13;
       leftArm.rotation.z = -0.44;
       rightArm.rotation.z = 0.44;
+    } else if (z.state === 'signal') {
+      head.rotation.x = -0.4;
+      leftArm.rotation.set(-0.25, 0, -0.65);
+      rightArm.rotation.set(-0.25, 0, 0.65);
     }
 
     if (z.cfg.low) {

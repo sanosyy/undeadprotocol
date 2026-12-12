@@ -35,6 +35,16 @@ window.UP = window.UP || {};
     return G.toSpawn + UP.Zombies.countAlive();
   };
   G.isRunning = () => G.state === 'playing' || G.state === 'intermission';
+  const frostCenter = new T.Vector3();
+  G.coldSnap = function (player) {
+    if (!player.perks.cold || G.time < (player.coldReady || 0)) return;
+    player.coldReady = G.time + 8;
+    frostCenter.copy(player.pos);
+    frostCenter.y += 0.8;
+    UP.Zombies.chillNear(frostCenter, 3.7, 2.35);
+    UP.Audio.energyImpact(frostCenter);
+    player.announce('COLD SNAP', 1.1);
+  };
 
   /* ---------------- explosions ---------------- */
   const explosions = [];
@@ -167,7 +177,7 @@ window.UP = window.UP || {};
 
   G.endRound = function () {
     G.state = 'intermission';
-    G.intermission = 7;
+    G.intermission = UP.Coop?.beginPrep() || 7;
     UP.Audio.roundClear();
     UP.HUD.announce('AREA CLEAR', 2);
   };

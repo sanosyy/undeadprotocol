@@ -130,10 +130,7 @@ window.UP = window.UP || {};
         G.effects.FIRE = 60;
         break;
       case 'CARPENTER':
-        for (const w of UP.Map.windows) {
-          w.count = 5;
-          for (const p of w.planks) { p.broken = false; p.mesh.visible = true; p.mesh.position.set(p.homeX, p.homeY, p.homeZ); }
-        }
+        for (const w of UP.Map.windows) UP.Map.syncBarricade(w, 31, false);
         P.addPoints(200);
         break;
       case 'AMMO':

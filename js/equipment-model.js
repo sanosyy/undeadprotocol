@@ -5,10 +5,12 @@
   const data = UP.EquipmentModelData;
   const palette = data.palette.map(hex => new T.Color(hex).convertSRGBToLinear());
   const geometryCache = new Map();
+  const weaponFinishes = new Map();
   const lodCache = new Map();
   const glowCache = new Map();
   const crewMetal = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, metalness: 0.18 });
   const upgradeGeometry = new T.BoxGeometry(0.008, 0.012, 0.067);
+  const frostCrystal = new T.OctahedronGeometry(0.15);
   const plateTextures = new Map();
   const glazing = new T.MeshPhysicalMaterial({ color: 0x89b6bf, roughness: 0.16, metalness: 0,
     clearcoat: 0.9, opacity: 0.22, transparent: true, depthWrite: false });
@@ -105,23 +107,35 @@
   }
 
   function buildWeapon(def, tierColor, animated) {
-    const model = data[def.id];
+    const modelId = def.modelId || def.id;
+    const model = data[modelId];
+    if (def.finish && !weaponFinishes.has(def.finish)) {
+      const base = model.polished ? (wornMetal ||= UP.Finishes.equipmentMaterial()) : crewMetal;
+      const coat = base.clone();
+      coat.onBeforeCompile = base.onBeforeCompile;
+      const color = new T.Color(def.finish).convertSRGBToLinear();
+      coat.color.setRGB(0.28 + color.r * 0.72, 0.28 + color.g * 0.72, 0.28 + color.b * 0.72);
+      weaponFinishes.set(def.finish, coat);
+    }
+    const finish = weaponFinishes.get(def.finish);
     const energyColor = tierColor || def.projColor;
     const dynamicEmitter = animated && model.parts.emitter ? glow(energyColor, 0.48) : null;
-    const { root, parts } = assemble(def.id, {
+    const { root, parts } = assemble(modelId, {
+      body: finish,
       emitter: dynamicEmitter || (energyColor && sharedGlow(energyColor)),
     }, animated ? null : 'load', animated ? 0 : 13);
+    if (def.profile) root.scale.set(...def.profile);
     const muzzle = new T.Object3D();
     muzzle.position.set(...model.muzzle);
     root.add(muzzle);
-    stampMark(root, model.mark);
-    if (tierColor) {
-      const strip = new T.Mesh(upgradeGeometry, sharedGlow(tierColor));
+    stampMark(root, def.modelId && model.mark ? [def.name, ...model.mark.slice(1)] : model.mark);
+    if (tierColor || def.finish) {
+      const strip = new T.Mesh(upgradeGeometry, sharedGlow(tierColor || def.finish));
       strip.position.set(def.kind === 'pistol' ? -0.032 : -0.047, 0.025, -0.086);
       root.add(strip);
     }
     if (!animated) parts.body.castShadow = true;
-    root.userData = { parts, muzzle, sightY: model.sight, motion: model.motion,
+    root.userData = { parts, muzzle, sightY: model.sight * (def.profile?.[1] || 1), motion: model.motion,
       home: Object.fromEntries(Object.entries(parts).map(([name, mesh]) => [name, mesh.position.clone()])),
       shot: 10, emitterMaterial: dynamicEmitter };
     if (parts.load) parts.load.visible = false;
@@ -180,8 +194,14 @@
   function buildCabinet(perk, color) {
     const glowMat = glow(color, 0.07);
     const paint = new T.MeshStandardMaterial({ color: new T.Color(color).convertSRGBToLinear(), roughness: 0.67, metalness: 0.14 });
-    const selected = perk === 'revive' ? 'trauma' : perk;
+    const selected = perk === 'revive' ? 'trauma' : perk === 'cold' ? 'deadeye' : perk;
     const { root, parts } = assemble(selected, { accent: paint, light: glowMat, vial: sharedGlow(color), glass: glazing }, null, 22);
+    if (perk === 'cold') {
+      const crystal = new T.Mesh(frostCrystal, sharedGlow(color));
+      crystal.position.set(0, 2.12, 0.04);
+      crystal.scale.y = 1.42;
+      root.add(crystal);
+    }
     parts.body.castShadow = true;
     parts.body.receiveShadow = true;
     parts.vial.visible = false;

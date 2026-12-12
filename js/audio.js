@@ -276,15 +276,17 @@ window.UP = window.UP || {};
     },
     perkJingle(idx) {
       const melodies = [[392, 523, 659, 784], [523, 659, 784, 1046], [440, 587, 659, 880],
-        [659, 784, 988, 1318], [349, 466, 523, 698], [587, 740, 880, 1174], [330, 392, 494, 587], [466, 587, 698, 932]];
-      (melodies[idx % 8] || melodies[0]).forEach((f, i) => {
+        [659, 784, 988, 1318], [349, 466, 523, 698], [587, 740, 880, 1174], [330, 392, 494, 587],
+        [466, 587, 698, 932], [523, 698, 587, 880]];
+      (melodies[idx] || melodies[0]).forEach((f, i) => {
         A.tone({ freq: f, dur: 0.14, type: 'square', gain: 0.12, delay: i * 0.11 });
         A.tone({ freq: f * 2, dur: 0.1, type: 'sine', gain: 0.06, delay: i * 0.11 });
       });
     },
     perkIdle(idx, pos) {
       const [frequency, tail, type] = [[415, 515, 'sine'], [112, 91, 'triangle'], [288, 416, 'triangle'],
-        [148, 191, 'triangle'], [243, 379, 'sine'], [320, 564, 'sine'], [790, 690, 'sine'], [132, 104, 'triangle']][idx];
+        [148, 191, 'triangle'], [243, 379, 'sine'], [320, 564, 'sine'], [790, 690, 'sine'], [132, 104, 'triangle'],
+        [622, 415, 'sine']][idx];
       A.tone({ freq: frequency, end: tail, dur: 0.34, type, gain: 0.033, pos });
     },
     papDone() {

@@ -105,7 +105,10 @@
         this.armor -= absorbed;
         this.health = Math.max(0, this.health - (amount - absorbed));
         this.lastHurt = UP.Game.time;
-        if (this.health !== 0) return;
+        if (this.health !== 0) {
+          if (amount > absorbed) UP.Game.coldSnap(this);
+          return;
+        }
         if (this.perks.revive && !this.reviveUsed) {
           this.perks.revive = false;
           this.reviveUsed = true;

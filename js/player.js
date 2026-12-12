@@ -224,6 +224,7 @@ window.UP = window.UP || {};
     P.placeOnFloor();
     P.yaw = Math.PI; P.pitch = 0;
     P.health = 100; P.maxHealth = 100; P.armor = 0;
+    P.coldReady = 0;
     P.perks = {}; P.reviveUsed = false;
     P.points = 500; P.pointsEarned = 0;
     P.kills = 0; P.headshots = 0;
@@ -277,6 +278,7 @@ window.UP = window.UP || {};
       amount -= absorbed;
     }
     P.health -= amount;
+    if (amount > 0 && P.health > 0) UP.Game.coldSnap(P);
     P.lastHurt = P.time;
     UP.Audio.hurt();
     UP.HUD.damageFlash(Math.min(0.9, amount / 40 + 0.25));
@@ -409,14 +411,16 @@ window.UP = window.UP || {};
     _ray.far = 300;
     const targets = UP.Zombies.hitMeshes().concat(UP.Map.raycastStatics);
     const hits = _ray.intersectObjects(targets, false);
-    let result = null;
+    const pierce = w.def.pierce ? w.def.pierce + Number(w.tier > 0) : 1;
+    const hitZombies = pierce > 1 ? [] : null;
+    let end = null;
     for (const h of hits) {
       const ud = h.object.userData;
       if (ud && ud.z) {
         const z = ud.z;
-        if (z.dead || z.state === 'die') continue;
+        if (z.dead || z.state === 'die' || hitZombies?.includes(z)) continue;
         const dist = h.distance;
-        let dmg = w.stats.dmg;
+        let dmg = w.stats.dmg * 0.68 ** (hitZombies?.length || 0);
         // damage falloff by range
         const range = w.def.range || 25;
         if (dist > range) dmg *= Math.max(0.35, 1 - (dist - range) / (range * 2));
@@ -428,23 +432,21 @@ window.UP = window.UP || {};
         showHit(source, ud.part, killed);
         impactFX(h.point, true, ud.part === 'head');
         if (killed) UP.Game.onZombieKilled(z, ud.part === 'head', false, source);
-        result = { zombie: z, part: ud.part, killed };
-        tracer(origin, h.point);
-        break;
+        end = h.point;
+        if (!hitZombies || hitZombies.push(z) >= pierce) break;
       } else {
         // wall / prop hit
         impactFX(h.point, false, false);
-        tracer(origin, h.point);
-        result = { wall: true };
+        end = h.point;
         break;
       }
     }
-    if (!hits.length) tracer(origin, _spreadV.copy(dir).multiplyScalar(80).add(origin));
-    return result;
+    tracer(origin, end || _spreadV.copy(dir).multiplyScalar(80).add(origin));
   }
 
   /* ---------------- projectiles ---------------- */
   const projectiles = [];
+  const projectileLimit = 48;
   const projectileModels = new Map();
   const projectileRay = new T.Raycaster();
   const projectileStep = new T.Vector3(), projectileDirection = new T.Vector3();
@@ -468,6 +470,7 @@ window.UP = window.UP || {};
   }
 
   function fireProjectile(w, origin, dir, muzzleWorld, source = P) {
+    if (projectiles.length === projectileLimit) releaseProjectile(projectiles.shift());
     const def = w.def, mesh = takeProjectileMesh(def);
     mesh.position.copy(muzzleWorld);
     const vel = dir.clone().multiplyScalar(22).add(origin).sub(muzzleWorld).normalize().multiplyScalar(def.projSpeed);
@@ -480,6 +483,7 @@ window.UP = window.UP || {};
   function projectileHit(p, zombie, part, damage) {
     const killed = UP.Zombies.damage(zombie, damage, part, 1);
     showHit(p.source, part, killed);
+    if (p.def.chill) UP.Zombies.chill(zombie, p.def.chill + p.tier * 0.35);
     if (killed) UP.Game.onZombieKilled(zombie, part === 'head', false, p.source);
   }
 
@@ -542,6 +546,10 @@ window.UP = window.UP || {};
       if (finish) {
         projectiles.splice(i, 1);
         releaseProjectile(p);
+        if (p.def.chill && p.tier > 0 && hit) {
+          UP.Zombies.chillNear(pos, 2.1 + p.tier * 0.2, 1.6);
+          UP.Audio.energyImpact(pos);
+        }
         if (p.def.splash) {
           UP.Game.explosion(pos, p.def.splash.r, p.def.splash.dmg * (p.tier >= 1 ? 1.5 : 1), false, p.def.projColor, p.source);
         }

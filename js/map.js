@@ -22,6 +22,7 @@ window.UP = window.UP || {};
       forge: { x: 27.9, y: 0, z: -12.55, yaw: -Math.PI / 2 },
       quick: { x: 27.95, y: 0, z: -7.35, yaw: -Math.PI / 2 },
       stamin: { x: 5.7, y: -3, z: 45.18, yaw: Math.PI },
+      cold: { x: 27.91, y: 0, z: -1.67, yaw: -Math.PI / 2 },
     },
     doorRevision: 0,
     rooms: {},
@@ -287,7 +288,7 @@ window.UP = window.UP || {};
       F: { name: 'MAINTENANCE TUNNELS', accessible: false }, FG: { name: '', accessible: false },
       G: { name: 'CONTAINMENT VAULT', accessible: false }, S: { name: 'WEST STAIRWELL', accessible: false },
       H: { name: 'DECONTAMINATION', accessible: false }, J: { name: 'PUMP GALLERY', accessible: false },
-      R: { name: 'ROOFTOP', accessible: false } };
+      R: { name: 'ROOFTOP', accessible: false }, K: { name: 'SUPPLY ANNEX', accessible: false } };
 
     buildGroundAndSky();
     buildSpawn();
@@ -297,6 +298,7 @@ window.UP = window.UP || {};
     buildMedical();
     buildGenerator();
     buildDecontamination();
+    buildSupplyAnnex();
     buildTunnels();
     buildPumpGallery();
     buildStairwellAndRoof();
@@ -493,7 +495,8 @@ window.UP = window.UP || {};
     wallBox(10.8, -3, 13.7, -3, 2.65, H, _wallMatB);
     wallBox(10, 3, 14, 3, 0, H, _wallMatB); wallBox(18, 3, 22, 3, 0, H, _wallMatB);
     makeWindow('w3', 'C', 16, 3, 'z', 0, 1, 4);
-    wallBox(22, -3, 22, 3, 0, H, _wallMatB);
+    wallBox(22, -3, 22, -1.45, 0, H, _wallMatB);
+    wallBox(22, 1.45, 22, 3, 0, H, _wallMatB);
     wallBox(10, -3, 10, -1, 0, H, _wallMatB); wallBox(10, 1, 10, 3, 0, H, _wallMatB);
     wallBox(10, -1, 10, 1, 2.6, H, _wallMatB); // lintel over the AC corridor mouth
     roomLight(16, 2.8, 0, 0xffd9a0, 0.85, false);
@@ -569,7 +572,7 @@ window.UP = window.UP || {};
     }
     const partitions = [
       [17, -14, 17, -6], [17, -14, 22.45, -14], [25.55, -14, 29, -14],
-      [17, -6, 18.2, -6], [21.3, -6, 29, -6],
+      [17, -6, 18.2, -6], [21.3, -6, 24, -6], [27, -6, 29, -6],
       [29, -14, 29, -11.65], [29, -8.35, 29, -6],
       [22.45, -18, 22.45, -14], [25.55, -18, 25.55, -14],
       [18.2, -6, 18.2, -3], [21.3, -6, 21.3, -3],
@@ -599,6 +602,24 @@ window.UP = window.UP || {};
   }
 
   /* ---------- tunnels F + vault G ---------- */
+  function buildSupplyAnnex() {
+    const top = 3;
+    for (const [x1, z1, x2, z2] of [[22, -3, 29, 3], [24, -6, 27, -3]]) {
+      roomFloor(x1, z1, x2, z2, 0, _floorC);
+      slab(x1, z1, x2, z2, top, top + 0.18, _ceilMat);
+    }
+    for (const line of [
+      [22, -3, 24, -3], [27, -3, 29, -3], [24, -6, 24, -3], [27, -6, 27, -3],
+      [29, -3, 29, 3], [22, 3, 29, 3],
+    ]) wallBox(...line, 0, top, _wallMatB);
+    roomLight(25.9, 2.72, -0.4, 0x96d7eb, 0.76, false);
+    sign('SUPPLY ANNEX', 25.5, 2.51, 2.8, Math.PI, 1.03, { size: 40, color: '#9ddbec' });
+    sign('DECONTAMINATION ↑', 26.81, 2.48, -4.48, -Math.PI / 2, 0.79, { size: 40, color: '#96d7eb' });
+    propBox(23.13, 0, -2.33, 0.94, 0.77, 0.58, _floorD);
+    stationFootprint(M.stations.cold, 1.03, 0.91, 1.95);
+    makeVent('annex-duct', 'K', 27.8, 0, 2.23);
+  }
+
   function buildTunnels() {
     rampFloor(-2, 6, 2, 12, 'z', 6, 12, 0, -3, _floorB);
     wallBox(-2, 6, -2, 12, -3.2, 2.8, _wallMatC);
@@ -755,6 +776,8 @@ window.UP = window.UP || {};
       ['decon-generator', 'FORGE BULKHEAD', 750, true, 24, -18, 'z', 0, 'H', ['E', 'H'], 3.1, 2.65, 3.6],
       ['pump-access', 'PUMP GALLERY', 800, false, 0, 32, 'z', -3, 'J', ['F', 'J'], 4, 2.48, -0.4],
       ['pump-return', 'VAULT RETURN', 900, true, 20, 26, 'z', -3, 'G', ['G', 'J'], 4, 2.5, -0.2],
+      ['annex-entry', 'SUPPLY ANNEX', 650, false, 22, 0, 'x', 0, 'K', ['C', 'K'], 2.9, 2.6, 3.0],
+      ['annex-return', 'ANNEX LINK', 850, true, 25.5, -6, 'z', 0, 'K', ['H', 'K'], 3, 2.65, 3.35],
     ];
     for (const d of defs) makeDoor(...d);
   }
@@ -818,14 +841,14 @@ window.UP = window.UP || {};
     }
   };
 
-  M.breakBarricade = function (window) {
-    const plank = window.planks.findLast(p => !p.broken);
-    if (!plank) return;
+  function knockOutPlank(window, plank) {
     plank.broken = true;
     plank.repairT = 0;
-    plank.mesh.visible = false;
-    window.count--;
-    for (let i = 0; i < 7; i++) {
+    plank.fallT = 0.42;
+    plank.mesh.visible = true;
+    plank.mesh.position.set(plank.homeX, plank.homeY, plank.homeZ);
+    UP.Audio.plankBreak({ x: window.cx, y: plank.homeY, z: window.cz });
+    for (let i = 0; i < 5; i++) {
       const shard = M.splinters.find(s => s.t <= 0);
       if (!shard) break;
       const drift = UP.rand(-0.75, 0.75), speed = UP.rand(0.55, 2.1);
@@ -839,17 +862,42 @@ window.UP = window.UP || {};
       shard.mesh.scale.setScalar(UP.rand(0.45, 1.3));
       shard.mesh.visible = true;
     }
+  }
+
+  M.breakBarricade = function (window) {
+    const plank = window.planks.findLast(p => !p.broken);
+    if (!plank) return;
+    knockOutPlank(window, plank);
+    window.count--;
+  };
+
+  M.restorePlank = function (w, p, animated = true) {
+    p.broken = false;
+    p.fallT = 0;
+    p.repairT = animated ? 0.28 : 0;
+    p.mesh.visible = true;
+    p.mesh.rotation.set(0, 0, 0);
+    const shift = animated ? 0.29 : 0;
+    p.mesh.position.set(p.homeX - w.outX * shift, p.homeY - (animated ? 0.32 : 0), p.homeZ - w.outZ * shift);
   };
 
   M.update = function (dt, time) {
     UP.MapDetails.update(dt, M.powerOn && !M.blackout);
     for (const w of M.windows) {
       for (const p of w.planks) {
-        if (!(p.repairT > 0)) continue;
-        p.repairT = Math.max(0, p.repairT - dt);
-        const settle = p.repairT / 0.28;
-        p.mesh.position.set(p.homeX - w.outX * settle * 0.29, p.homeY - settle ** 2 * 0.32, p.homeZ - w.outZ * settle * 0.29);
-        p.mesh.rotation.z = settle * 0.12;
+        if (p.fallT > 0) {
+          p.fallT = Math.max(0, p.fallT - dt);
+          const age = 0.42 - p.fallT;
+          p.mesh.position.set(p.homeX - w.outX * age * 2.55, p.homeY + age * 0.56 - age ** 2 * 7.4,
+            p.homeZ - w.outZ * age * 2.55);
+          p.mesh.rotation.set(age * 3.6, age * 1.45, age * -2.4);
+          if (!p.fallT || p.mesh.position.y < 0.025) { p.fallT = 0; p.mesh.visible = false; }
+        } else if (p.repairT > 0) {
+          p.repairT = Math.max(0, p.repairT - dt);
+          const settle = p.repairT / 0.28;
+          p.mesh.position.set(p.homeX - w.outX * settle * 0.29, p.homeY - settle ** 2 * 0.32, p.homeZ - w.outZ * settle * 0.29);
+          p.mesh.rotation.z = settle * 0.12;
+        }
       }
     }
     for (const s of M.splinters) {
@@ -909,16 +957,19 @@ window.UP = window.UP || {};
     if (door.roomId) M.rooms[door.roomId].accessible = true;
   };
 
-  M.syncBarricade = function (w, mask) {
+  M.syncBarricade = function (w, mask, animated = true) {
     w.count = 0;
     w.planks.forEach((p, i) => {
       const broken = !(mask & (1 << i));
       if (!broken) w.count++;
       if (p.broken === broken) return;
-      p.broken = broken;
-      p.repairT = 0;
-      p.mesh.visible = !broken;
-      p.mesh.position.set(p.homeX, p.homeY, p.homeZ);
+      if (!broken) M.restorePlank(w, p, animated);
+      else if (animated) knockOutPlank(w, p);
+      else {
+        p.broken = true;
+        p.repairT = p.fallT = 0;
+        p.mesh.visible = false;
+      }
     });
   };
 
@@ -938,7 +989,7 @@ window.UP = window.UP || {};
       w.count = 5; w.queue = 0;
       for (const p of w.planks) {
         p.broken = false;
-        p.repairT = 0;
+        p.repairT = p.fallT = 0;
         p.mesh.visible = true;
         p.mesh.position.set(p.homeX, p.homeY, p.homeZ);
         p.mesh.rotation.set(0, 0, (Math.random() - 0.5) * 0.12);

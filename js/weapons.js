@@ -52,6 +52,16 @@ window.UP = window.UP || {};
     mortar: { id:'mortar', name:'CINDER LOBBER', kind:'launcher', sound:'launcher', dmg:125, head:1.0, rpm:80, auto:false,
       mag:4, reserve:24, reload:3.1, spread:0.017, adsSpread:0.57, recoil:0.062, range:40, adsFov:62,
       projectile:true, projSpeed:12, gravity:10, fuse:1.65, splash:{r:3.8,dmg:190}, projColor:0xffbc5b, boxWeight:2, cost:0 },
+    sidewinder: { id:'sidewinder', name:'SIDEWINDER', modelId:'m1911', finish:0xd66b57, profile:[1.07,1.06,0.92],
+      kind:'pistol', sound:'smg', dmg:18, head:2.1, rpm:850, auto:true, mag:16, reserve:128, reload:1.65,
+      spread:0.031, adsSpread:0.54, recoil:0.014, range:15, adsFov:63, boxWeight:5, cost:800 },
+    rivet: { id:'rivet', name:'RIVET-7', modelId:'dmr', finish:0xe2ad62, profile:[1.08,0.91,0.90],
+      kind:'dmr', sound:'dmr', dmg:49, head:2.45, rpm:290, auto:false, mag:10, reserve:90, reload:2.15,
+      spread:0.011, adsSpread:0.22, recoil:0.033, range:42, adsFov:49, pierce:2, boxWeight:3, cost:1650 },
+    cryolance: { id:'cryolance', name:'CRYOLANCE', modelId:'raygun', finish:0x81ceeb, profile:[0.94,0.87,1.21],
+      kind:'energy', sound:'energy', dmg:115, head:1.0, rpm:145, auto:false, mag:9, reserve:45, reload:2.6,
+      spread:0.008, adsSpread:0.37, recoil:0.028, range:46, adsFov:59, projectile:true, projSpeed:35,
+      chill:2.2, projColor:0x97e6ff, boxWeight:1, cost:0 },
   };
 
   /* Pack-A-Punch tiers. tier 0 = stock. */
@@ -67,6 +77,7 @@ window.UP = window.UP || {};
     dmr: 'VERDICT', ak: 'RETRIBUTION', sniper: 'GALE', lmg: 'JUGGERNAUT',
     raygun: 'PORTALIFIER', plasma: 'IONSTORM', launcher: 'APOCALYPSE',
     sentinel: 'SENTRY ARRAY', arc: 'CHAIN REACTION', mortar: 'ASHFALL',
+    sidewinder: 'DEAD COIL', rivet: 'THROUGHLINE', cryolance: 'WHITEOUT',
   };
 
   /* Resolve effective stats for a weapon instance {def, tier}. */
@@ -94,7 +105,7 @@ window.UP = window.UP || {};
       ['raygun', 3], ['plasma', 4], ['launcher', 3],
       ['smg', 5], ['shotgun', 4], ['dmr', 4], ['ak', 4], ['sniper', 2], ['lmg', 3],
       ['ranger', 3], ['m1911', 2],
-      ['sentinel', 4], ['arc', 2], ['mortar', 3],
+      ['sentinel', 4], ['arc', 2], ['mortar', 3], ['sidewinder', 4], ['rivet', 3], ['cryolance', 2],
     ];
     return UP.weightedChoice(entries);
   }
@@ -104,7 +115,8 @@ window.UP = window.UP || {};
   const RARITY_HEX = { common: '#9aa4ac', uncommon: '#38c832', rare: '#2f9bff', epic: '#b03fe0', legendary: '#ff9d2e' };
   const RARITY_BASE = { m1911: 'common', ranger: 'common', smg: 'common', shotgun: 'uncommon',
     ak: 'uncommon', dmr: 'rare', sniper: 'rare', lmg: 'rare', raygun: 'legendary',
-    plasma: 'epic', launcher: 'epic', sentinel: 'rare', arc: 'legendary', mortar: 'epic' };
+    plasma: 'epic', launcher: 'epic', sentinel: 'rare', arc: 'legendary', mortar: 'epic',
+    sidewinder: 'uncommon', rivet: 'rare', cryolance: 'legendary' };
 
   function rarity(def, tier = 0) {
     const idx = Math.max(RARITY_ORDER.indexOf(RARITY_BASE[def.id] || 'common'), tier);
@@ -116,7 +128,7 @@ window.UP = window.UP || {};
 
   function iconFor(defId) {
     const index = iconSlots.indexOf(defId);
-    return index < 0 ? '' : (index % 4 * 100 / 3) + '% ' + (Math.floor(index / 4) * 100 / 3) + '%';
+    return index < 0 ? '' : (index % 4 * 100 / 3) + '% ' + (Math.floor(index / 4) * 25) + '%';
   }
 
   window.UP.Weapons = { DEFS, stats, buildModel, boxRoll, PAP_TIERS, PAP_COLORS, PAP_NAMES,

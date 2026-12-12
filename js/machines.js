@@ -39,6 +39,8 @@ window.UP = window.UP || {};
       desc: '+50% headshots' },
     { id: 'scav', name: 'SCAVENGER', letter: 'G', color: 0x9cab59, cost: 1500, idx: 7,
       desc: 'More ammo drops' },
+    { id: 'cold', name: 'COLD SNAP', letter: '*', color: 0x91d9ed, cost: 1850, idx: 8,
+      desc: 'On damage, briefly slows nearby infected' },
   ];
 
   function buildPerkMachine(def, x, y, z, ry, needsPower = true) {
@@ -48,7 +50,7 @@ window.UP = window.UP || {};
     g.rotation.y = ry;
     const nameSign = new T.Mesh(new T.PlaneGeometry(0.80, 0.20),
       new T.MeshBasicMaterial({ map: UP.Tex.text([def.name, `${def.cost} POINTS`], {
-        size: 43, font: ['Arial','Georgia','Impact','Impact','Consolas','Georgia','Consolas','Arial'][def.idx],
+        size: 43, font: ['Arial','Georgia','Impact','Impact','Consolas','Georgia','Consolas','Arial','Consolas'][def.idx],
         color: '#edf6ef', bg: '#162128', glow: 'transparent',
       }) }));
     nameSign.position.set(0, 1.807, 0.445);
@@ -106,7 +108,7 @@ window.UP = window.UP || {};
     g.add(sign);
     // mini weapon model — laid diagonally, pointing out into the room
     const model = UP.Weapons.buildModel(def, 0);
-    model.scale.set(1.6, 1.6, 1.6);
+    model.scale.multiplyScalar(1.6);
     model.position.set(0, -0.48, 0.2);
     model.rotation.set(0.05, Math.PI - 0.45, 0.12);
     g.add(model);
@@ -147,6 +149,7 @@ window.UP = window.UP || {};
     { x: 7.2, y: -3, z: 27.8, yaw: -Math.PI / 2, roomId: 'F' },
     { x: 18.18, y: 0, z: -8.25, yaw: Math.PI / 2, roomId: 'H' },
     { x: 10.35, y: -3, z: 44.83, yaw: Math.PI, roomId: 'J' },
+    { x: 24.32, y: 0, z: 2.24, yaw: Math.PI, roomId: 'K' },
   ];
 
   function setBoxSpot(index) {
@@ -246,7 +249,7 @@ window.UP = window.UP || {};
     if (!MAC.boxModels[id]) {
       const model = UP.Weapons.buildModel(UP.Weapons.DEFS[id], 0);
       model.position.set(0, 1.2, 0);
-      model.scale.setScalar(2.2);
+      model.scale.multiplyScalar(2.2);
       MAC.box.g.add(model);
       MAC.boxModels[id] = model;
     }
@@ -291,7 +294,7 @@ window.UP = window.UP || {};
         const workpiece = UP.Weapons.buildModel(w.def, w.tier);
         workpiece.position.set(0, 0.13, 0);
         workpiece.rotation.y = Math.PI / 2;
-        workpiece.scale.setScalar(0.82);
+        workpiece.scale.multiplyScalar(0.82);
         MAC.pap.tray.add(workpiece);
         MAC.pap.workpiece = workpiece;
         UP.Audio.papWork();
@@ -428,13 +431,11 @@ window.UP = window.UP || {};
     for (let i = 4; i >= 0; i--) {
       const p = win.planks[i];
       if (p.broken) {
-        p.broken = false;
-        p.mesh.visible = true;
-        p.repairT = 0.28;
-        p.mesh.position.set(p.homeX - win.outX * 0.29, p.homeY - 0.32, p.homeZ - win.outZ * 0.29);
+        UP.Map.restorePlank(win, p);
         win.count++;
         UP.Audio.plank({ x: win.cx, y: 1, z: win.cz });
         P.addPoints(10);
+        UP.Coop?.recordRepair(P);
         return true;
       }
     }
@@ -444,7 +445,7 @@ window.UP = window.UP || {};
   /* ===================  build all  =================== */
   MAC.build = function (scene) {
     MAC.scene = scene;
-    const { forge, quick, stamin } = UP.Map.stations;
+    const { forge, quick, stamin, cold } = UP.Map.stations;
     buildPerkMachine(PERK_DEFS[0], 4.45, 0, -5.32, 0, false);     // revive — spawn (works w/o power)
     buildPerkMachine(PERK_DEFS[1], 12.5, 0, -27.1, 0);         // jug — lab
     buildPerkMachine(PERK_DEFS[2], quick.x, quick.y, quick.z, quick.yaw);
@@ -453,16 +454,19 @@ window.UP = window.UP || {};
     buildPerkMachine(PERK_DEFS[5], stamin.x, stamin.y, stamin.z, stamin.yaw);
     buildPerkMachine(PERK_DEFS[6], 12.0, 5, -26.8, 0);          // deadeye — roof
     buildPerkMachine(PERK_DEFS[7], -17.6, 0, -2.2, 0);          // scav — medical
+    buildPerkMachine(PERK_DEFS[8], cold.x, cold.y, cold.z, cold.yaw);
 
     buildWallBuy('smg', 12.5, 0, -2.8, 0);
     buildWallBuy('shotgun', 12.5, 0, 2.8, Math.PI);
-    buildWallBuy('lmg', 21.8, 0, 0, -Math.PI / 2);
+    buildWallBuy('lmg', 21.76, 0, -2.16, -Math.PI / 2);
     buildWallBuy('dmr', -13.8, 0, -16, Math.PI / 2);
     buildWallBuy('ak', 13.8, 0, -26, -Math.PI / 2);
     buildWallBuy('sniper', 27.8, 0, -23, -Math.PI / 2);
     buildWallBuy('sentinel', 13.48, 0, -7.6, -Math.PI / 2);
     buildWallBuy('smg', -9.7, -3, 24, Math.PI / 2);
     buildWallBuy('lmg', -4.22, -3, 38.8, Math.PI / 2);
+    buildWallBuy('sidewinder', 2.76, 0, -5.77, 0);
+    buildWallBuy('rivet', 28.78, 0, 1.32, -Math.PI / 2);
 
     buildMysteryBox();
     buildPap(forge.x, forge.y, forge.z, forge.yaw);

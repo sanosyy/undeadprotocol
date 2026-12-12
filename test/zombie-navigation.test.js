@@ -172,6 +172,46 @@ test('Pump Gallery provides a second route to the vault without opening the orig
   assert.equal(z.y, -3);
 });
 
+test('the Supply Annex is a distinct route from Storage to Decontamination', () => {
+  reset();
+  const z = zombies.spawnAtVent({ x: 20.2, y: 0, z: 0 }, 'runner', 4);
+  const annex = { x: 25.5, y: 0, z: 0 };
+  assert.equal(simulate(annex, null, 3), 0);
+  open('annex-entry');
+  assert.ok(simulate(annex, hits => hits > 0, 10));
+  const decon = { x: 25.5, y: 0, z: -8 };
+  assert.equal(simulate(decon, null, 4), 0);
+  games.setPower(true);
+  open('annex-return');
+  assert.ok(simulate(decon, hits => hits > 0, 10));
+  assert.equal(games.doors.find(d => d.id === 'decon-storage').opened, false);
+});
+
+test('Beacons rally nearby infected and a chill interrupts their warning', () => {
+  reset();
+  const player = { x: 0, y: 0, z: 2 };
+  const make = (type, x, zc) => {
+    const z = zombies.spawnAtVent({ x, y: 0, z: zc }, type, 7);
+    z.x = x; z.y = 0; z.zc = zc;
+    z.group.position.set(x, 0, zc);
+    z.speed = 0;
+    z.state = 'chase';
+    return z;
+  };
+  const beacon = make('beacon', 1, -1.9);
+  const runner = make('runner', 2.1, -2.5);
+  beacon.signalCd = 0;
+  assert.ok(simulate(player, () => beacon.state === 'signal', 0.4));
+  assert.ok(simulate(player, () => runner.enrageT > 0, 1));
+  beacon.signalCd = 0;
+  assert.ok(simulate(player, () => beacon.state === 'signal', 0.4));
+  runner.enrageT = 0;
+  zombies.chill(beacon, 1.3);
+  simulate(player, null, 0.9);
+  assert.equal(beacon.state, 'chase');
+  assert.ok(runner.enrageT <= 0);
+});
+
 test('infected go around the lab bench without attacking through it', () => {
   reset();
   const z = zombies.spawnAtVent({ x: -6.2, y: 0, z: -16.65 }, 'regular', 4);
@@ -220,9 +260,11 @@ test('repaired planks can break again and keep the visible plank count in sync',
   games.breakBarricade(window);
   assert.equal(window.count, 3);
   const plank = window.planks[4];
-  plank.broken = false; plank.mesh.visible = true;
+  games.restorePlank(window, plank);
   window.count++;
   games.breakBarricade(window);
+  assert.ok(plank.fallT > 0 && plank.mesh.visible);
+  games.update(0.45, 0.45);
   assert.equal(window.count, 3);
   assert.equal(window.planks.filter(p => p.mesh.visible).length, window.count);
   assert.ok(games.splinters.some(s => s.mesh.visible));

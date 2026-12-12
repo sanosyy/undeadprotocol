@@ -162,6 +162,11 @@
     for (const x of [18.93, 20.56]) box(cyan, x, 0.014, -4.1, 0.075, 0.024, 4.1);
     box(burgundy, 20.95, 0.694, -10.078, 1.38, 0.18, 0.04);
 
+    // Floor markings trace the stockroom exit and the turn up to Decon.
+    for (const x of [24.38, 26.61]) box(cyan, x, 0.015, -4.51, 0.075, 0.023, 2.65);
+    for (const z of [-0.9, 0.9]) box(enamel, 23.58, 0.014, z, 2.75, 0.020, 0.075);
+    for (const x of [23.8, 25.5, 27.1]) box(steel, x, 2.80, 0.82, 0.25, 0.24, 3.0);
+
     // The pump room uses an amber access lane and a contrasting return lane.
     for (const x of [-1.4, 1.4]) box(amber, x, -2.986, 34.0, 0.089, 0.024, 4.1);
     for (const z of [38.55, 43.38]) {

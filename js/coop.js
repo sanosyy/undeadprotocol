@@ -11,6 +11,7 @@
   const isHost = () => !!room?.active && room.role === 'host';
   const freshPose = current => current?.pose && performance.now() - current.lastPose < 2600;
   const otherPlayer = () => room?.active && freshPose(room) ? isHost() ? partner : room.remote : null;
+  const preparing = () => !!room?.active && UP.Game.state === 'intermission' && room.prep?.round === UP.Game.round;
 
   function url(act, code, key) {
     const params = new URLSearchParams({ act });
@@ -41,6 +42,7 @@
     $('coop-lobby').hidden = true;
     $('coop-peer').hidden = true;
     $('coop-life').hidden = true;
+    $('coop-prep').hidden = true;
     if (UP.Player.viewRoot) UP.Player.viewRoot.visible = true;
     $('btn-restart').hidden = false;
     $('btn-again').textContent = 'PLAY AGAIN';
@@ -113,8 +115,9 @@
       const current = {
         role, code: transport.code, transport, ready: false, active: false,
         pose: null, lastPose: 0, sentAt: -Infinity, frame: null, shots: [],
-        nextShot: 0, hitCount: 0, noteCount: 0, use: null, spawnId: 0,
+        nextShot: 0, shotBudget: 3, lastShotPacket: 0, hitCount: 0, noteCount: 0, use: null, spawnId: 0,
         pingId: 0, pingSeen: 0, pingAt: -Infinity, ping: null,
+        prep: null, kitChoice: 0, waveReady: false,
         remote: { pos: new T.Vector3(), yaw: 0, dead: false, bleed: 0, reviveProgress: 0 },
       };
       room = current;
@@ -173,8 +176,15 @@
       if (event.key === 'Enter') connect('guest');
     });
     document.addEventListener('keydown', event => {
-      if (event.code === 'KeyG' && !event.repeat && room?.active && room.ready && UP.Game.isRunning() &&
-          !UP.Game.localPaused && !UP.Player.dead) pingTeammate(room);
+      if (event.repeat || !room?.active || !room.ready || !UP.Game.isRunning() ||
+          UP.Game.localPaused || UP.Player.dead) return;
+      if (event.code === 'KeyG') pingTeammate(room);
+      if (!preparing()) return;
+      if (event.code === 'Enter') room.waveReady = !room.waveReady;
+      if (!room.prep.kit && (event.code === 'Digit3' || event.code === 'Digit4')) {
+        const selected = event.code === 'Digit3' ? 1 : 2;
+        room.kitChoice = room.kitChoice === selected ? 0 : selected;
+      }
     });
     $('coop-start').addEventListener('click', () => {
       if (!room?.ready || room.active || (room.role === 'guest' && !room.frame)) return;
@@ -245,6 +255,10 @@
     partner.crouch = !!crouch;
     readPing(current, frame.ping, partner.pos);
     partner.held = frame.held === true;
+    if (preparing() && Array.isArray(frame.prep) && frame.prep[0] === G.round) {
+      partner.kitChoice = [1, 2].includes(frame.prep[1]) ? frame.prep[1] : 0;
+      partner.waveReady = frame.prep[2] === true;
+    }
     if (frame.action === 'supply' || Number.isInteger(frame.action)) partner.action = frame.action;
     if (Array.isArray(frame.ammo)) {
       partner.slots.forEach((w, i) => {
@@ -261,10 +275,12 @@
       }
     }
     if (partner.drinkT > 0 || partner.busy > 0 || !Array.isArray(frame.shots)) return;
+    current.shotBudget = Math.min(3, current.shotBudget + Math.max(0, G.time - current.lastShotPacket) * 23);
+    current.lastShotPacket = G.time;
     for (const shot of frame.shots.slice(0, 3)) {
-      if (!Array.isArray(shot) || shot.length !== 7 || !shot.every(Number.isFinite) ||
-          G.time + 0.03 < current.nextShot) continue;
-      const [id, ox, oy, oz, dx, dy, dz] = shot;
+      if (!Array.isArray(shot) || shot.length !== 8 || !shot.every(Number.isFinite) || current.shotBudget < 1) continue;
+      const [id, ox, oy, oz, dx, dy, dz, firedAt] = shot;
+      if (firedAt + 0.012 < current.nextShot) continue;
       const w = partner.slots.find(item => item.roomWeapon === id);
       if (!w) continue;
       if (Math.hypot(ox - x, oz - z) > 1 || oy < y + 0.5 || oy > y + 2.15 ||
@@ -272,7 +288,8 @@
       origin.set(ox, oy, oz);
       direction.set(dx, dy, dz);
       if (Math.abs(direction.lengthSq() - 1) > 0.05) continue;
-      current.nextShot = G.time + 60 / (w.stats.rpm * (partner.perks.rapid ? 1.3 : 1));
+      current.nextShot = firedAt + 60 / (w.stats.rpm * (partner.perks.rapid ? 1.3 : 1));
+      current.shotBudget--;
       UP.Player.fireFromPartner(origin, direction, w, partner);
     }
   }
@@ -300,6 +317,7 @@
       weapons: partner.slots.map(w => [w.def.id, w.tier, w.roomWeapon, w.roomAmmo, w.mag, w.reserve]),
       selectedId: partner.selectedId, hit: partner.hitFeedback, note: partner.notify,
       ping: current.ping,
+      prep: preparing() ? [G.round, current.prep.kit, current.prep.repairs, current.kitChoice, current.waveReady] : null,
     };
   }
 
@@ -314,6 +332,11 @@
       UP.HUD.announce('ROUND ' + G.round, 1.8);
     }
     if (Number.isFinite(f.countdown)) G.intermission = f.countdown;
+    if (Array.isArray(f.prep) && f.prep[0] === G.round && f.phase === 'intermission') {
+      if (current.prep?.round !== G.round) { current.kitChoice = 0; current.waveReady = false; }
+      const [round, kit, repairs, otherChoice, otherReady] = f.prep;
+      current.prep = { round, kit, repairs, otherChoice, otherReady };
+    } else current.prep = null;
     if (Number.isInteger(f.toSpawn)) G.toSpawn = f.toSpawn;
     if (Number.isFinite(f.points)) {
       const hitAward = Array.isArray(f.hit) && f.hit[0] > current.hitCount ? (Number(f.hit[3]) || 0) : 0;
@@ -489,10 +512,32 @@
       pose: playerPose(), shots: current.shots.splice(0, 3), held: UP.Game._keyF && !UP.Game.localPaused,
       action: current.use, spawnId: current.spawnId, cur: P.cur,
       ping: current.ping,
+      prep: preparing() ? [UP.Game.round, current.kitChoice, current.waveReady] : null,
       ammo: P.slots.map(w => w && [w.roomWeapon, w.roomAmmo, w.mag, w.reserve]),
     };
     current.use = null;
     return frame;
+  }
+
+  function showPrep(current) {
+    const panel = $('coop-prep'), visible = preparing();
+    if (panel.hidden === visible) panel.hidden = !visible;
+    if (!visible) return;
+    const P = UP.Player, prep = current.prep, other = otherPlayer(), nick = ['','ammo','armor'];
+    const otherReady = isHost() ? other?.waveReady : prep.otherReady;
+    const otherChoice = isHost() ? other?.kitChoice : prep.otherChoice;
+    const ready = Number(!P.dead && current.waveReady) + Number(!!other && !other.dead && !!otherReady);
+    const total = Number(!P.dead) + Number(!!other && !other.dead);
+    const status = `NEXT WAVE ${Math.ceil(UP.Game.intermission)}s · ${ready}/${total} READY`;
+    const kit = prep.kit ? `Team ${nick[prep.kit]} supplied` : other?.dead ? 'Team kits need both players' :
+      `Rally together · [3] Ammo · [4] Armor${current.kitChoice ? ' · You: ' + nick[current.kitChoice] : ''}${otherChoice ? ' · Partner: ' + nick[otherChoice] : ''}`;
+    const relay = prep.repairs || UP.Map.windows.some(w => w.count < 5) ?
+      ` · Repair relay ${Number(!!(prep.repairs & 1)) + Number(!!(prep.repairs & 2))}/2` : '';
+    const task = `${P.dead ? 'Return next wave' : '[Enter] ' + (current.waveReady ? 'Unready' : 'Ready')}${relay}`;
+    for (const [id, value] of [['coop-prep-status', status], ['coop-prep-kit', kit], ['coop-prep-task', task]]) {
+      const element = $(id);
+      if (element.textContent !== value) element.textContent = value;
+    }
   }
 
   function update(dt) {
@@ -501,6 +546,7 @@
     const now = performance.now();
     if (!isHost()) applyWorld(current);
     updatePartner(current, dt, now);
+    showPrep(current);
     if (UP.Game.isRunning()) updateLifeView();
     if (marker?.visible) {
       marker.visible = now < pingUntil;
@@ -517,6 +563,7 @@
     isHost,
     isActive: () => !!room?.active,
     isGuest: () => !!room?.active && room.role === 'guest',
+    preparing,
     partner: () => isHost() ? otherPlayer() : null,
     target: () => UP.Player.dead && isHost() ? otherPlayer() : null,
     down: UP.CoopPlayer.down,
@@ -526,9 +573,19 @@
       return Math.floor(100 * (downed?.reviveProgress || 0) / UP.CoopPlayer.reviveTime);
     },
     queueUse(id) { if (room?.role === 'guest') room.use = id; },
+    beginPrep() {
+      if (!isHost()) return 0;
+      room.prep = UP.CoopPrep.create(UP.Game.round);
+      room.kitChoice = partner.kitChoice = 0;
+      room.waveReady = partner.waveReady = false;
+      return UP.CoopPrep.duration;
+    },
+    recordRepair(player) {
+      if (isHost() && preparing()) UP.CoopPrep.repair(room.prep, UP.Player, otherPlayer(), player);
+    },
     queueShot(id, from, dir) {
       if (room?.active && room.role === 'guest' && Number.isFinite(id) && room.shots.length < 6) {
-        room.shots.push([id, from.x, from.y, from.z, dir.x, dir.y, dir.z]);
+        room.shots.push([id, from.x, from.y, from.z, dir.x, dir.y, dir.z, UP.Player.time]);
       }
     },
     updateGuest(dt) {
@@ -559,6 +616,11 @@
         G.updateInteractions(dt, other, guestHolding, false, other.action);
       }
       partner.action = null;
+      if (preparing() && other) {
+        UP.CoopPrep.supply(room.prep, P, other, room.kitChoice, other.kitChoice);
+        if ((P.dead || room.waveReady) && (other.dead || other.waveReady) &&
+            G.intermission < UP.CoopPrep.duration - 2) G.intermission = Math.min(G.intermission, 0.4);
+      }
     },
     startRound() {
       if (!isHost()) return;

@@ -33,6 +33,22 @@ downed teammate to revive them. If they bleed out, they spectate until the
 next round. The run ends when neither player can keep fighting. Press **G**
 to ping a location for your teammate.
 
+After each wave you have up to 18 seconds to get ready. Meet your teammate
+within about three meters and choose **3** for ammo or **4** for armor. Both
+have to choose the same kit. Repair at least one plank each during the break
+for a 75-point bonus per player. Both players can press **Enter** to start
+the next wave early.
+
+## New gear
+
+- **Sidewinder** is a fast automatic sidearm on the starting room wall.
+- **Rivet-7** punches through two infected, or three after its first upgrade.
+  Find it in the Supply Annex.
+- **Cryolance** is a Mystery Box weapon. It slows its target and gains a
+  small chilling pulse after its first upgrade.
+- **Cold Snap** is the Supply Annex perk. A hit chills nearby infected when
+  its eight-second cooldown is ready.
+
 ## Controls
 
 | Input | Action |
@@ -51,6 +67,8 @@ to ping a location for your teammate.
 | F | Interact — buy weapons/perks, open doors, use machines, take box weapons |
 | Hold F | Revive a teammate or rebuild barricades (+10 points per plank) |
 | G | Ping a location for your teammate |
+| 3 / 4 | Vote for team ammo / armor between waves |
+| Enter | Toggle ready between co-op waves |
 | K | Unstuck — teleport to spawn (2 minute cooldown, shown top right) |
 | Esc | Pause |
 
